@@ -1,0 +1,120 @@
+
+<div align="center">
+<h1>TTL CBT (computer based test) platform</h1>
+
+<p>
+    <img src="https://img.shields.io/badge/Node.js-339933?style=for-the-badge&logo=nodedotjs&logoColor=white" alt="NodeJS">
+    <img src="https://img.shields.io/badge/Express.js-000000?style=for-the-badge&logo=express&logoColor=white" alt="ExpressJS">
+    <img src="https://img.shields.io/badge/SQLite3-003B57?style=for-the-badge&logo=sqlite&logoColor=white" alt="SQLite">
+    <img src="https://img.shields.io/badge/EJS-Templating-B4CA65?style=for-the-badge&logo=ejs&logoColor=black" alt="EJS">
+  </p>
+  <p>
+    <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=for-the-badge&logo=javascript&logoColor=black" alt="JavaScript">
+    <img src="https://img.shields.io/badge/MS_Excel-217346?style=for-the-badge&logo=microsoftexcel&logoColor=white" alt="MS Excel">
+    <img src="https://img.shields.io/badge/LaTeX-Support-008080?style=for-the-badge&logo=latex&logoColor=white" alt="LaTeX">
+  </p>
+</div>
+
+---
+
+## 🚀 Overview
+
+**TTL-CBT** is a high-performance, LAN-based examination platform designed for modern secondary schools. It transforms any local network into a secure, professional testing center—supporting everything from daily quizzes to official terminal examinations and JAMB preparation.
+
+## 🛠 The Tech Stack (Engine Room)
+
+| Technology | Purpose |
+| --- | --- |
+| **[Express.js](https://expressjs.com/)** | Handles all system routing and back-end middle-ware. |
+| **[EJS](https://ejs.co/)** | Templating engine for rendering dynamic student dashboards. |
+| **[SQLite3](https://www.sqlite.org/)** | Zero-config, serverless database for blazing-fast local queries. |
+| **[XLSX (SheetJS)](https://sheetjs.com/)** | The heavy lifter that parses JSS1-SSS3 Excel student records. |
+| **[MathJax](https://www.mathjax.org/)** | LaTeX renderer for textbook-quality mathematical equations. |
+| **[Express-Session](https://www.npmjs.com/package/express-session)** | Managing secure student login sessions and state. |
+
+---
+
+## 🌟 Why Choose TTL-CBT V2?
+
+* **Offline First:** Run full-scale exams without an internet connection. No data costs, no downtime.
+* **Advanced Math Engine:** Full **LaTeX & MathJax** support. Render complex equations beautifully.
+* **Live Invigilation:** Watch student progress, time remaining, and status in real-time.
+* **Smart Automation:** Import 1,000+ students from Excel and export results with one click.
+* **Bonus Report Card Maker:** Generate school report cards to simplify end-of-term processing.
+
+---
+
+## 🛠️ Quick Start (The "One-Click" Setup)
+
+1. **Install Requirements:** Install [Node.js](https://nodejs.org/).
+2. **Launch:** Double-click the **`Start Cbt Exam`** icon on your desktop.
+3. **Register Subjects:** As superadmin, open `http://localhost:3000/admin/subjects` and add the JSS and SSS subjects the school offers.
+4. **Import Students:** Place the class workbooks (`JSS1.xlsx` through `SSS3.xlsx`) in the root folder and run `node importer.js`.
+5. **Connect:** **Admin/Teachers:** `http://localhost:3000/admin` · **Students:** `http://[YOUR_IP]:3000`
+
+
+
+---
+
+## 📊 Data Management (The Excel Guide)
+
+### **Excel Header Structure**
+
+| admission_no | surname | m_name | l_name | class | Mathematics | English |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2024/001 | KEHINDE | DANJUMA | CHIKEZIE | JSS1 | X | X |
+
+* **Registration:** Place an "**X**" OR a "**1**" under the subject column to register a student.
+* **Passports:** Name photos as `admission_no.jpg` in `public/passports/`.
+* **Subject names:** Add subjects on the superadmin **Subjects** page first. Workbook subject-column headers must match a subject registered for that workbook's JSS or SSS level. The importer validates these headers before replacing student records; if any are missing from the catalog, add them on the Subjects page and run the import again.
+
+---
+
+## 📝 Exam Creation (JSON & LaTeX)
+
+Exams go in `data/exams/`. Convention: `Term_Class_Subject.json`.
+
+```json
+{
+  "subject": "Further Maths",
+  "duration": 60,
+  "questions": [
+    {
+      "text": "Find the derivative of $f(x) = \sin(x^2)$",
+      "options": ["$2x \cos(x^2)$", "$\cos(2x)$", "$x^2 \sin(x)$", "None"],
+      "correct": 0
+    }
+  ]
+}
+
+```
+
+---
+
+## 🛡️ Maintenance & Security
+
+* **Server Continuity:** Timers are server-side; refreshing the browser does not reset time.
+* **Data Integrity:** Existing class subjects and workbook headers are migrated into the subject catalog once; student imports validate against that catalog before replacing records.
+* **Security:** Admin routes are restricted via session-based authentication.
+
+---
+
+## 🏗️ Project Structure
+
+* `server.js`: The Brain (Logic & Routing)
+* `importer.js`: The Muscle (Excel to Database sync)
+* `data/school.db`: The Vault (Encrypted SQLite storage)
+* `views/`: The Face (Professional UI/UX)
+* `public/`: The Gallery (Logos, Passports, Assets)
+
+---
+
+## 📩 Contact & Support
+
+**Developer:** Mukthar
+
+**Email:** [Idrismukthar6@gmail.com]
+
+**GitHub:** [idrismukthar](https://www.google.com/search?q=https://github.com/idrismukthar)
+
+**Developed with ❤️ by MILES TECH ENTERPRISE © 2026**

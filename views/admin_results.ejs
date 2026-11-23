@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>TLMPS | Results Manager</title>
+    <link rel="stylesheet" href="/styles/tlmps-admin.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
+    <style>
+        .score-badge { display: inline-flex; padding: 5px 9px; border-radius: 8px; color: #15803d; background: #ecfdf5; font-weight: 700; }
+        .not-taken { color: var(--muted); font-style: italic; font-size: 12px; }
+        #statusMsg { font-weight: 700; }
+        #contextBanner { padding: 14px; margin-bottom: 16px; border: 1px solid #d7c4ef; border-radius: 10px; color: var(--purple); background: #f7f2fc; font-weight: 700; text-align: center; }
+        #resultsTable th { color: var(--purple); background: #f1f5f9; }
+        #resultsTable td { color: var(--slate-mid); }
+    </style>
+</head>
+<body>
+
+<%- include("partials/admin_header", { user, current: "results", subtitle: "Results Manager" }) %>
+<main class="page-shell">
+<section class="hero">
+    <div class="hero-content">
+        <h1>Results Manager</h1>
+        <p>Review, search, and export examination results for the selected term, class, and subject.</p>
+    </div>
+</section>
+<section class="card content-card">
+    <h2 class="section-title">Broad Sheet &amp; Results</h2>
+
+    <div class="results-filter">
+        <div>
+            <label>TERM</label>
+            <select id="termFilter">
+                <option value="First_term">First Term</option>
+                <option value="Second_term">Second Term</option>
+                <option value="Third_term">Third Term</option>
+            </select>
+        </div>
+
+        <div>
+            <label>CLASS</label>
+            <select id="classFilter">
+                <option value="JSS1">JSS 1</option><option value="JSS2">JSS 2</option><option value="JSS3">JSS 3</option>
+                <option value="SSS1">SSS 1</option><option value="SSS2">SSS 2</option><option value="SSS3">SSS 3</option>
+            </select>
+        </div>
+
+        <div>
+            <label>SUBJECT (Select to Load)</label>
+            <select id="subjectFilter" data-subject-class="classFilter" data-placeholder="-- Select Subject --" onchange="fetchResults()" disabled>
+                <option value="">Choose a class first</option>
+            </select>
+        </div>
+
+        <!-- VIEW BUTTON REMOVED (Auto-load enabled) -->
+        <button onclick="exportToExcel()" class="btn-export">Save to Folder</button>
+        <button onclick="exportToPDF()" class="btn-pdf">PDF Archive</button>
+        <button onclick="resetFilters()" class="btn-reset">Reset</button>
+    </div>
+
+    <!-- NEW: DYNAMIC CONTEXT BANNER -->
+    <div id="contextBanner" style="display:none"></div>
+
+    <span id="statusMsg"></span>
+
+    <div class="search-container">
+        <input class="results-search" type="search" id="searchInput" placeholder="Search by name or admission number..." oninput="filterTable()">
+    </div>
+
+    <div id="resultsTableContainer" class="scroll-table">
+        <table id="resultsTable">
+            <thead>
+                <tr>
+                    <th>Adm. No</th>
+                    <th>Surname</th>
+                    <th>Class</th>
+                    <th>Raw Score</th>
+                    <th>Weighted (30)</th>
+                </tr>
+            </thead>
+            <tbody id="resultsBody">
+                <tr><td colspan="5" style="text-align:center; color:#7f8c8d;">Select criteria and click View Results</td></tr>
+            </tbody>
+        </table>
+    </div>
+    </section>
+</main>
+
+<script src="/scripts/subject-dropdowns.js"></script>
+<script>
+let currentData = [];
+// TRACK WHAT IS ACTUALLY ON SCREEN
+let loadedContext = { term: "", class: "", subject: "" };
+
+document.getElementById('subjectFilter').addEventListener('subjectoptionsloaded', () => {
+    if (document.getElementById('subjectFilter').value) fetchResults();
+});
+
+document.getElementById('classFilter').addEventListener('change', () => {
+    currentData = [];
+    loadedContext = { term: "", class: "", subject: "" };
+    document.getElementById('contextBanner').style.display = 'none';
+    document.getElementById('resultsBody').innerHTML =
+        '<tr><td colspan="5" style="text-align:center; color:#7f8c8d;">Choose a subject for this class.</td></tr>';
+});
+
+async function fetchResults() {
+    const studentClass = document.getElementById('classFilter').value;
+    const subject = document.getElementById('subjectFilter').value;
+
+    if(!subject) return; // Silent return if no subject selected yet
+
+    try {
+        const response = await fetch(
+            `/admin/api/results-data?class=${encodeURIComponent(studentClass)}&subject=${encodeURIComponent(subject)}`
+        );
+        const result = await response.json();
+        if (!response.ok || !Array.isArray(result)) {
+            throw new Error(result.message || "Results could not be loaded for this class and subject.");
+        }
+        currentData = result;
+
+        // Update valid context only after successful fetch
+        loadedContext = {
+             term: document.getElementById('termFilter').value,
+             class: studentClass,
+             subject: subject
+        };
+
+        // Show Vibrant Banner
+        const banner = document.getElementById('contextBanner');
+        banner.style.display = 'block';
+        banner.textContent = `Viewing ${subject} for ${studentClass}, ${loadedContext.term.replace('_', ' ').toUpperCase()}`;
+
+        renderTable(currentData);
+    } catch (err) {
+        alert("Error loading data from database.");
+    }
+}
+
+function renderTable(data) {
+    const body = document.getElementById('resultsBody');
+    body.innerHTML = '';
+
+    if(data.length === 0) {
+        body.innerHTML = '<tr><td colspan="5" style="text-align:center;">No records found.</td></tr>';
+        return;
+    }
+
+    data.forEach(row => {
+        const displayScore = row.weighted_score !== null ? row.weighted_score : "---";
+        const rawDisplay = row.score !== null ? `${row.score}/${row.total}` : '<span class="not-taken">Not Taken</span>';
+
+        body.innerHTML += `
+            <tr>
+                <td>${row.admission_no}</td>
+                <td>${row.surname}</td>
+                <td>${row.class}</td>
+                <td>${rawDisplay}</td>
+                <td><span class="score-badge">${displayScore}</span></td>
+            </tr>
+        `;
+    });
+}
+
+function filterTable() {
+    const searchTerm = document.getElementById('searchInput').value.toLowerCase();
+    const filtered = currentData.filter(row =>
+        row.surname.toLowerCase().includes(searchTerm) ||
+        row.admission_no.toLowerCase().includes(searchTerm)
+    );
+    renderTable(filtered);
+}
+
+function resetFilters() {
+    document.getElementById('subjectFilter').value = "";
+    document.getElementById('searchInput').value = "";
+    document.getElementById('contextBanner').style.display = 'none'; // Hide banner
+    currentData = [];
+    document.getElementById('resultsBody').innerHTML = '<tr><td colspan="5" style="text-align:center; color:#7f8c8d;">Select criteria and click View Results</td></tr>';
+}
+
+// SERVER-SIDE EXCEL EXPORT (DIRECT TO FOLDER)
+async function exportToExcel() {
+    if(currentData.length === 0) return alert("No data to export! Load results first.");
+
+    // SAFETY: Use the variables from the LAST SUCCESSFUL LOAD, not the dropdowns
+    const { term, class: studentClass, subject } = loadedContext;
+
+    const status = document.getElementById('statusMsg');
+
+    status.style.display = 'inline';
+    status.style.color = 'var(--purple-mid)';
+    status.innerText = "⏳ Saving to folder...";
+
+    try {
+        const response = await fetch('/admin/save-excel-to-folder', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                term: term,
+                class: studentClass,
+                subject: subject,
+                data: currentData
+            })
+        });
+
+        const result = await response.json();
+
+        if(result.success) {
+            status.style.color = '#15803d';
+            status.innerText = "✅ Successfully saved to your Report Card folder!";
+            setTimeout(() => { status.style.display = 'none'; }, 5000);
+            alert(`File saved to: ${term}/${studentClass}`);
+        } else {
+            throw new Error(result.message);
+        }
+    } catch (err) {
+        status.style.color = 'var(--danger)';
+        status.innerText = "❌ Error: Could not save file.";
+        console.error(err);
+        alert("Failed to save to folder. Is the server running?");
+    }
+}
+
+function exportToPDF() {
+    if(currentData.length === 0) return alert("No data to export!");
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    const studentClass = document.getElementById('classFilter').value;
+    const subject = document.getElementById('subjectFilter').value;
+
+    doc.setFontSize(16);
+    doc.text("TLMPS CBT Result Archive", 14, 20);
+    doc.setFontSize(10);
+    doc.text(`Subject: ${subject} | Class: ${studentClass} | Date: ${new Date().toLocaleDateString()}`, 14, 28);
+
+    const tableRows = currentData.map(row => [
+        row.admission_no,
+        row.surname,
+        row.class,
+        row.score !== null ? `${row.score}/${row.total}` : 'ABSENT',
+        row.weighted_score !== null ? row.weighted_score : '0'
+    ]);
+
+    doc.autoTable({
+        startY: 35,
+        head: [['Adm No', 'Surname', 'Class', 'Raw', 'MCQ (30)']],
+        body: tableRows,
+        theme: 'grid'
+    });
+
+    doc.save(`${studentClass}_${subject}_Archive.pdf`);
+}
+</script>
+</body>
+</html>

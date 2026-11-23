@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Examination Control</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "control", subtitle: "Administration" }) %>
+
+  <main class="page-shell">
+    <section class="admin-overview">
+      <div class="hero">
+        <div class="hero-content">
+          <h1>Examination Control</h1>
+          <p>Welcome back, <strong><%= user.full_name || user.surname %></strong>. Manage active papers and help students with submission issues.</p>
+        </div>
+      </div>
+
+      <section class="card student-rescue-card" aria-labelledby="studentRescueTitle">
+        <div class="rescue-heading">
+          <div>
+            <h2 class="rescue-title" id="studentRescueTitle">Student Rescue</h2>
+            <p class="helper">Students who have submitted exams</p>
+          </div>
+          <span class="pill" id="submittedStudentCount" aria-live="polite">Loading…</span>
+        </div>
+        <label class="sr-only" for="submittedStudentSearch">Filter submitted students</label>
+        <input id="submittedStudentSearch" class="field-input rescue-search" type="search" placeholder="Filter by name or admission number">
+        <p id="studentMessage" class="toast" role="status" aria-live="polite"></p>
+        <div id="submittedStudentList" class="rescue-list" aria-live="polite">
+          <p class="empty-state">Loading submitted student records…</p>
+        </div>
+      </section>
+    </section>
+
+    <section class="stats-grid" aria-label="Examination summary">
+      <div class="stat">
+        <span class="stat-label">Examination Papers</span>
+        <strong class="stat-value"><%= files.length %></strong>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Active Papers</span>
+        <strong class="stat-value"><%= activeExams.filter(exam => exam.is_active === 1).length %></strong>
+      </div>
+      <div class="stat">
+        <span class="stat-label">Signed In As</span>
+        <strong class="stat-value" style="font-size:15px"><%= user.role === "superadmin" ? "Superadmin" : "Staff" %></strong>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Live Exam Management</h2>
+      <p class="field-label">Filter by term</p>
+      <div class="filter-row">
+        <select id="termFilter" class="field-input" aria-label="Filter papers by term">
+          <option value="all">All terms</option>
+          <option value="first">First term</option>
+          <option value="second">Second term</option>
+          <option value="third">Third term</option>
+        </select>
+        <input id="examSearch" class="field-input" type="search" placeholder="Search subject or class">
+      </div>
+      <p id="termMessage" class="helper">Showing all available examination papers.</p>
+
+      <div id="examList" class="exam-list">
+        <% if (!files.length) { %>
+          <div class="empty-state">No examination files were found in the exam folder.</div>
+        <% } %>
+        <% files.forEach(file => {
+          const termMatch = file.match(/(First|Second|Third)/i);
+          const fileTerm = termMatch ? termMatch[0].toLowerCase() : "other";
+          const cleanName = file.replace(/\.json$/i, "");
+          const classMatch = cleanName.match(/(JSS\d|SSS\d)/i);
+          const className = classMatch ? classMatch[0] : "EXAM";
+          const subjectDisplay = cleanName.split(className)[1]?.replace(/_/g, " ").trim() || cleanName;
+          const isActive = activeExams.some(exam =>
+            exam.subject.toLowerCase() === subjectDisplay.toLowerCase() &&
+            exam.class.toLowerCase() === className.toLowerCase() &&
+            exam.is_active === 1
+          );
+        %>
+          <article class="exam-row exam-item" data-term="<%= fileTerm %>" data-name="<%= cleanName.toLowerCase() %>">
+            <div class="exam-meta">
+              <span class="pill class-pill"><%= className %></span>
+              <span>
+                <span class="exam-name"><%= subjectDisplay %></span>
+                <small class="exam-file"><%= file %></small>
+              </span>
+            </div>
+            <label class="switch" title="Toggle <%= subjectDisplay %> for <%= className %>">
+              <input class="exam-toggle" type="checkbox" <%= isActive ? "checked" : "" %>
+                data-subject="<%= subjectDisplay %>" data-class="<%= className %>"
+                aria-label="Activate <%= subjectDisplay %> for <%= className %>">
+              <span class="switch-track"></span>
+            </label>
+          </article>
+        <% }) %>
+      </div>
+      <p id="examMessage" class="toast" role="status" aria-live="polite"></p>
+    </section>
+
+  </main>
+
+  <script>
+    const termFilter = document.getElementById("termFilter");
+    const examSearch = document.getElementById("examSearch");
+    const examMessage = document.getElementById("examMessage");
+
+    function filterExams() {
+      const term = termFilter.value;
+      const query = examSearch.value.trim().toLowerCase();
+      let visible = 0;
+      document.querySelectorAll(".exam-item").forEach((item) => {
+        const show = (term === "all" || item.dataset.term === term) && item.dataset.name.includes(query);
+        item.hidden = !show;
+        if (show) visible++;
+      });
+      document.getElementById("termMessage").textContent =
+        `Showing ${visible} examination paper${visible === 1 ? "" : "s"}.`;
+    }
+
+    termFilter.addEventListener("change", filterExams);
+    examSearch.addEventListener("input", filterExams);
+
+    document.querySelectorAll(".exam-toggle").forEach((toggle) => {
+      toggle.addEventListener("change", async () => {
+        const previous = !toggle.checked;
+        toggle.disabled = true;
+        examMessage.className = "toast";
+        examMessage.textContent = "Updating examination status…";
+        try {
+          const response = await fetch("/admin/toggle-exam", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              subject: toggle.dataset.subject,
+              studentClass: toggle.dataset.class,
+              action: toggle.checked ? "activate" : "deactivate"
+            })
+          });
+          if (!response.ok) throw new Error("The server did not update this examination. Refresh the page and try again.");
+          examMessage.className = "toast success";
+          examMessage.textContent = "Examination status updated.";
+        } catch (error) {
+          toggle.checked = previous;
+          examMessage.className = "toast error";
+          examMessage.textContent = error.message || "Network error. Check the connection and try again.";
+        } finally {
+          toggle.disabled = false;
+        }
+      });
+    });
+
+    const studentResults = document.getElementById("submittedStudentList");
+    const studentMessage = document.getElementById("studentMessage");
+    const submittedStudentSearch = document.getElementById("submittedStudentSearch");
+    const submittedStudentCount = document.getElementById("submittedStudentCount");
+    let submittedStudents = [];
+
+    function renderSubmittedStudents() {
+      const query = submittedStudentSearch.value.trim().toLowerCase();
+      const filteredStudents = submittedStudents.filter((student) =>
+        `${student.surname} ${student.admission_no} ${student.class}`.toLowerCase().includes(query)
+      );
+      submittedStudentCount.textContent =
+        `${filteredStudents.length} student${filteredStudents.length === 1 ? "" : "s"}`;
+      try {
+        studentResults.replaceChildren();
+        if (filteredStudents.length === 0) {
+          const empty = document.createElement("p");
+          empty.className = "empty-state";
+          empty.textContent = submittedStudents.length
+            ? "No submitted students match this filter."
+            : "No students have submitted an examination yet.";
+          studentResults.appendChild(empty);
+          return;
+        }
+
+        filteredStudents.forEach((student) => {
+          const studentCard = document.createElement("article");
+          studentCard.className = "rescue-student";
+          studentCard.dataset.admission = student.admission_no;
+
+          const heading = document.createElement("div");
+          heading.className = "rescue-student-heading";
+          const identity = document.createElement("div");
+          identity.className = "rescue-identity";
+          const name = document.createElement("strong");
+          name.textContent = student.surname;
+          const details = document.createElement("span");
+          details.textContent = `${student.admission_no} · ${student.class}`;
+          identity.append(name, details);
+          const submittedCount = document.createElement("span");
+          submittedCount.className = "pill";
+          submittedCount.textContent =
+            `${student.finishedExams.length} paper${student.finishedExams.length === 1 ? "" : "s"}`;
+          heading.append(identity, submittedCount);
+          studentCard.appendChild(heading);
+
+          student.finishedExams.forEach((exam) => {
+            const examRow = document.createElement("div");
+            examRow.className = "rescue-exam-row";
+            const subjectName = document.createElement("span");
+            subjectName.textContent = exam.class === student.class
+              ? exam.subject
+              : `${exam.subject} · ${exam.class}`;
+            const clearButton = document.createElement("button");
+            clearButton.className = "button button-danger button-small";
+            clearButton.type = "button";
+            clearButton.textContent = "Clear";
+            clearButton.addEventListener("click", () =>
+              clearSubmission(student.admission_no, exam.subject, exam.class)
+            );
+            examRow.append(subjectName, clearButton);
+            studentCard.appendChild(examRow);
+          });
+          studentResults.appendChild(studentCard);
+        });
+      } catch (error) {
+        studentMessage.className = "toast error";
+        studentMessage.textContent = error.message || "Could not display submitted student records.";
+      }
+    }
+
+    async function loadSubmittedStudents() {
+      submittedStudentCount.textContent = "Loading…";
+      studentResults.innerHTML = '<p class="empty-state">Loading submitted student records…</p>';
+      try {
+        const response = await fetch("/admin/api/submitted-students");
+        if (!response.ok) throw new Error("Could not load submitted student records. Refresh the page and try again.");
+        const data = await response.json();
+        if (!Array.isArray(data)) throw new Error("The submitted student response was invalid.");
+        submittedStudents = data;
+        studentMessage.textContent = "";
+        renderSubmittedStudents();
+      } catch (error) {
+        submittedStudentCount.textContent = "Unavailable";
+        studentResults.innerHTML = '<p class="empty-state">Submitted student records could not be loaded.</p>';
+        studentMessage.className = "toast error";
+        studentMessage.textContent = error.message || "Could not load submitted student records.";
+      }
+    }
+
+    submittedStudentSearch.addEventListener("input", renderSubmittedStudents);
+    loadSubmittedStudents();
+
+    async function clearSubmission(admissionNo, subject, studentClass) {
+      if (!confirm(`Clear the saved ${subject} result for ${admissionNo} (${studentClass})? The student will be able to sit the active paper again.`)) return;
+      try {
+        const response = await fetch("/admin/reset-student", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ admission_no: admissionNo, subject, class: studentClass })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || "The submission was not cleared.");
+        studentMessage.className = "toast success";
+        studentMessage.textContent = "Submission cleared.";
+        await loadSubmittedStudents();
+      } catch (error) {
+        studentMessage.className = "toast error";
+        studentMessage.textContent = error.message || "Could not clear the submission. Check the server connection.";
+      }
+    }
+  </script>
+</body>
+</html>

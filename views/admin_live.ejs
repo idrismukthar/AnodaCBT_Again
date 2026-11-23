@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Live Exam Monitor</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+  <style>
+    .monitor-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+    .live-table { min-width: 620px; }
+    .monitor-error { color: var(--danger); }
+  </style>
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "live", subtitle: "Live Exam Monitor" }) %>
+  <main class="page-shell">
+    <section class="hero">
+      <div class="hero-content">
+        <h1>Live Exam Monitor</h1>
+        <p>View students currently making progress on their examinations.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="monitor-heading">
+        <h2 class="section-title" style="flex:1;margin-bottom:0">Live Student Activity</h2>
+        <span class="pill active" id="activeCount" aria-live="polite">Checking status…</span>
+      </div>
+      <p class="helper">This page refreshes student activity every five seconds.</p>
+      <div class="table-wrap">
+        <table class="data-table live-table">
+          <thead>
+            <tr><th>Admission Number</th><th>Student</th><th>Current Subject</th><th>Status</th></tr>
+          </thead>
+          <tbody id="liveList">
+            <tr><td class="empty-state" colspan="4">Loading active exam sessions…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p id="monitorMessage" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+
+  <script>
+    const liveList = document.getElementById("liveList");
+    const countBadge = document.getElementById("activeCount");
+    const monitorMessage = document.getElementById("monitorMessage");
+
+    async function updateLiveMonitor() {
+      try {
+        const response = await fetch("/admin/api/live-status");
+        if (!response.ok) throw new Error("Could not retrieve live exam activity.");
+        const students = await response.json();
+        if (!Array.isArray(students)) throw new Error("The live activity response was invalid.");
+
+        countBadge.textContent = `${students.length} student${students.length === 1 ? "" : "s"} online`;
+        monitorMessage.textContent = "";
+        liveList.replaceChildren();
+
+        if (students.length === 0) {
+          const row = liveList.insertRow();
+          const cell = row.insertCell();
+          cell.colSpan = 4;
+          cell.className = "empty-state";
+          cell.textContent = "No active exam sessions are currently detected.";
+          return;
+        }
+
+        students.forEach((student) => {
+          const row = liveList.insertRow();
+          [student.admission_no, student.surname, student.current_subject || "Loading…"].forEach((value) => {
+            const cell = row.insertCell();
+            cell.textContent = value || "—";
+          });
+          const statusCell = row.insertCell();
+          const status = document.createElement("span");
+          status.className = "live-status";
+          status.textContent = "Active";
+          statusCell.appendChild(status);
+        });
+      } catch (error) {
+        countBadge.textContent = "Status unavailable";
+        monitorMessage.className = "form-message monitor-error";
+        monitorMessage.textContent = `${error.message} Retrying in five seconds.`;
+      }
+    }
+
+    updateLiveMonitor();
+    setInterval(updateLiveMonitor, 5000);
+  </script>
+</body>
+</html>
