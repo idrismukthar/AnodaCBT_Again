@@ -56,6 +56,18 @@ db.serialize(() => {
     id INTEGER PRIMARY KEY CHECK(id = 1),
     migrated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_attempts (
+    admission_no TEXT NOT NULL,
+    class TEXT NOT NULL,
+    subject TEXT NOT NULL COLLATE NOCASE,
+    started_at INTEGER NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    answers TEXT NOT NULL DEFAULT '{}',
+    flags TEXT NOT NULL DEFAULT '[]',
+    current_index INTEGER NOT NULL DEFAULT 0,
+    updated_at INTEGER NOT NULL,
+    PRIMARY KEY (admission_no, class, subject)
+  )`);
 
   // B. STAFF AUTH (NEW)
   db.run(`CREATE TABLE IF NOT EXISTS staff (
@@ -127,6 +139,33 @@ function subjectNameIsValid(name) {
 function subjectNamesMatch(first, second) {
   return String(first || "").trim().toLocaleLowerCase() ===
     String(second || "").trim().toLocaleLowerCase();
+}
+
+function findExamFileName(studentClass, subject) {
+  const examsDir = path.join(__dirname, "data", "exams");
+  return fs.readdirSync(examsDir).find((fileName) => {
+    if (path.extname(fileName).toLocaleLowerCase() !== ".json") return false;
+    const parts = path.basename(fileName).replace(/\.json$/i, "").split("_");
+    const classIndex = parts.findIndex((part) => part.toLocaleUpperCase() === studentClass.toLocaleUpperCase());
+    if (classIndex < 0) return false;
+    return subjectNamesMatch(parts.slice(classIndex + 1).join(" "), subject);
+  });
+}
+
+function loadExamPaper(studentClass, subject) {
+  const fileName = findExamFileName(studentClass, subject);
+  if (!fileName) throw new Error(`Exam file not found for ${subject} in ${studentClass}.`);
+
+  const filePath = path.join(__dirname, "data", "exams", fileName);
+  const examData = JSON.parse(fs.readFileSync(filePath, "utf8"));
+  if (!Array.isArray(examData.questions)) {
+    throw new Error(`Exam file ${fileName} does not contain a valid questions list.`);
+  }
+  const durationMinutes = Number(examData.duration || 40);
+  if (!Number.isFinite(durationMinutes) || durationMinutes <= 0) {
+    throw new Error(`Exam file ${fileName} has an invalid duration.`);
+  }
+  return { fileName, examData, durationMinutes };
 }
 
 function ensureSubjectForClass(studentClass, subject, callback) {
@@ -385,6 +424,7 @@ app.set("view engine", "ejs");
 app.use(express.static("public"));
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
+const SUPERADMIN_SESSION_MAX_AGE = 10 * 365 * 24 * 60 * 60 * 1000;
 app.use(
   session({
     secret: process.env.SESSION_SECRET,
@@ -400,6 +440,9 @@ app.use(
 );
 
 function setStaffSessionUser(req, staff) {
+  if (staff.role === "superadmin") {
+    req.session.cookie.maxAge = SUPERADMIN_SESSION_MAX_AGE;
+  }
   req.session.teacher = {
     id: staff.id,
     staffId: staff.staffId,
@@ -1365,13 +1408,46 @@ app.get("/dashboard", (req, res) => {
               const registeredSubjects = new Set(
                 catalogRows.map((row) => row.name.toLocaleLowerCase())
               );
-              const availableExams = activeSubjects.filter((subject) => {
+              const eligibleSubjects = activeSubjects.filter((subject) => {
                 const normalized = subject.toLocaleLowerCase();
                 return normalizedOffered.has(normalized) &&
                   registeredSubjects.has(normalized) &&
                   !normalizedFinished.has(normalized);
               });
-              res.render("dashboard", { student, availableExams });
+              db.all(
+                `SELECT subject, duration_ms FROM exam_attempts
+                 WHERE admission_no = ? AND class = ?`,
+                [student.admission_no, student.class],
+                (attemptErr, attemptRows) => {
+                  if (attemptErr) {
+                    console.error("Student exam progress load failed:", attemptErr);
+                    return res.status(500).send("Unable to load your examination progress.");
+                  }
+                  const attemptBySubject = new Map(
+                    attemptRows.map((attempt) => [attempt.subject.toLocaleLowerCase(), attempt])
+                  );
+                  const availableExams = eligibleSubjects.map((subject) => {
+                    const attempt = attemptBySubject.get(subject.toLocaleLowerCase());
+                    try {
+                      const paper = loadExamPaper(student.class, subject);
+                      return {
+                        subject,
+                        durationMinutes: attempt
+                          ? attempt.duration_ms / 60000
+                          : paper.durationMinutes,
+                        hasAttempt: Boolean(attempt),
+                      };
+                    } catch (paperErr) {
+                      console.error(
+                        `Student dashboard exam paper lookup failed for ${student.class} ${subject}:`,
+                        paperErr
+                      );
+                      return { subject, unavailable: true };
+                    }
+                  });
+                  res.render("dashboard", { student, availableExams });
+                }
+              );
             }
           );
         }
@@ -1394,8 +1470,17 @@ app.post("/api/save-answers", (req, res) => {
     });
   }
 
-  const { subject, studentAnswers } = req.body;
-  const studentClass = req.session.student.class;
+  const { subject, studentAnswers, flags = [], currentIndex = 0 } = req.body;
+  if (typeof subject !== "string" || !subject.trim()) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_SUBJECT",
+      message: "The examination subject is missing.",
+      action: "Return to the dashboard and reopen the correct examination.",
+    });
+  }
+  const student = req.session.student;
+  const studentClass = student.class;
   const timerKey = `start_${subject}_${studentClass}`;
   const durationKey = `duration_${subject}`;
   if (!req.session[timerKey] || !req.session[durationKey]) {
@@ -1416,8 +1501,59 @@ app.post("/api/save-answers", (req, res) => {
     });
   }
 
+  if (!Array.isArray(flags) || flags.some((index) => !Number.isSafeInteger(index) || index < 0)) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_FLAGS",
+      message: "The saved question flags are not in the expected format.",
+      action: "Keep the examination open and try selecting the flag again.",
+    });
+  }
+  if (!Number.isSafeInteger(currentIndex) || currentIndex < 0) {
+    return res.status(400).json({
+      success: false,
+      code: "INVALID_CURRENT_QUESTION",
+      message: "The current question position is invalid.",
+      action: "Return to the examination and select a question from the navigator.",
+    });
+  }
+
   req.session[`answers_${subject}_${studentClass}`] = studentAnswers;
-  res.json({ success: true });
+  req.session[`flags_${subject}_${studentClass}`] = flags;
+  db.run(
+    `UPDATE exam_attempts
+     SET answers = ?, flags = ?, current_index = ?, updated_at = ?
+     WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+    [
+      JSON.stringify(studentAnswers),
+      JSON.stringify(flags),
+      currentIndex,
+      Date.now(),
+      student.admission_no,
+      studentClass,
+      subject,
+    ],
+    function (err) {
+      if (err) {
+        console.error("Student exam progress save failed:", err);
+        return res.status(500).json({
+          success: false,
+          code: "PROGRESS_SAVE_FAILED",
+          message: "Your answers and flags could not be saved to the examination record.",
+          action: "Keep the examination open and restore the network connection before continuing.",
+        });
+      }
+      if (!this.changes) {
+        return res.status(403).json({
+          success: false,
+          code: "EXAM_ATTEMPT_NOT_FOUND",
+          message: "This examination progress record could not be found.",
+          action: "Return to the dashboard and reopen the examination.",
+        });
+      }
+      res.json({ success: true });
+    }
+  );
 });
 
 app.post("/submit-results", (req, res) => {
@@ -1506,12 +1642,7 @@ app.post("/submit-results", (req, res) => {
     if (!studentAnswers || typeof studentAnswers !== "object" || Array.isArray(studentAnswers)) {
       studentAnswers = req.session[`answers_${subject}_${studentClass}`] || {};
     }
-    const files = fs.readdirSync("data/exams");
-    const fileName = files.find(
-      (f) =>
-        f.toLowerCase().includes(studentClass.toLowerCase()) &&
-        f.toLowerCase().replace(/_/g, " ").includes(subject.toLowerCase())
-    );
+    const fileName = findExamFileName(studentClass, subject);
 
     if (!fileName)
       return res
@@ -1524,7 +1655,7 @@ app.post("/submit-results", (req, res) => {
         });
 
     const examData = JSON.parse(
-      fs.readFileSync(path.join("data/exams", fileName), "utf8")
+      fs.readFileSync(path.join(__dirname, "data", "exams", fileName), "utf8")
     );
 
     let rawScore = 0;
@@ -1588,11 +1719,39 @@ app.post("/submit-results", (req, res) => {
                   action: "Keep this page open and retry. If it fails again, tell the administrator not to deactivate or reset the examination.",
                 });
               }
-              db.run("COMMIT");
-              delete req.session[timerKey];
-              delete req.session[durationKey];
-              db.run(`DELETE FROM active_sessions WHERE admission_no = ?`, [student.admission_no]);
-              res.json({ success: true, score: weightedScore });
+              db.run(
+                `DELETE FROM exam_attempts
+                 WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
+                [student.admission_no, subject, studentClass],
+                (attemptDeleteErr) => {
+                  if (attemptDeleteErr) {
+                    db.run("ROLLBACK");
+                    console.error("Submitted exam attempt cleanup failed:", attemptDeleteErr);
+                    return res.status(500).json({
+                      success: false,
+                      code: "ATTEMPT_CLEANUP_FAILED",
+                      message: "The result was saved, but examination progress cleanup failed.",
+                      action: "Contact the administrator before attempting this subject again.",
+                    });
+                  }
+                  db.run("COMMIT", (commitErr) => {
+                    if (commitErr) {
+                      db.run("ROLLBACK");
+                      console.error("Exam result transaction commit failed:", commitErr);
+                      return res.status(500).json({
+                        success: false,
+                        code: "RESULT_COMMIT_FAILED",
+                        message: "The examination result could not be finalized.",
+                        action: "Keep this page open and retry submission.",
+                      });
+                    }
+                    delete req.session[timerKey];
+                    delete req.session[durationKey];
+                    db.run(`DELETE FROM active_sessions WHERE admission_no = ?`, [student.admission_no]);
+                    res.json({ success: true, score: weightedScore });
+                  });
+                }
+              );
             }
           );
         }
@@ -1691,6 +1850,11 @@ app.post("/admin/reset-student", requireSuperadmin, async (req, res) => {
     );
     await runDb(
       `DELETE FROM results
+       WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
+      [admission_no, subject, examClass]
+    );
+    await runDb(
+      `DELETE FROM exam_attempts
        WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
       [admission_no, subject, examClass]
     );
@@ -1866,67 +2030,80 @@ app.get("/start-exam/:subject", (req, res) => {
   });
 
   function serveExam() {
-  try {
-    const examsDir = path.join(__dirname, "data", "exams");
-    const files = fs.readdirSync(examsDir);
-
-    const fileName = files.find(
-      (f) =>
-        f.toLowerCase().includes(studentClass.toLowerCase()) &&
-        f.toLowerCase().replace(/_/g, " ").includes(subject.toLowerCase())
-    );
-
-    if (!fileName) {
-      console.error(`File not found for: ${subject} in ${studentClass}`);
-      return res.send(`<h1>Exam file not found for ${subject}!</h1>`);
+    let paper;
+    try {
+      paper = loadExamPaper(studentClass, subject);
+    } catch (err) {
+      console.error("Student exam paper load failed:", err);
+      return res.status(500).send("The examination paper could not be loaded. Contact the administrator.");
     }
 
-    fs.readFile(path.join(examsDir, fileName), "utf8", (err, rawData) => {
-        if (err) {
-             console.error("Error loading exam:", err);
-             return res.status(500).send("Internal Server Error");
+    const now = Date.now();
+    const durationMs = paper.durationMinutes * 60 * 1000;
+    const student = req.session.student;
+    db.run(
+      `INSERT OR IGNORE INTO exam_attempts
+       (admission_no, class, subject, started_at, duration_ms, answers, flags, updated_at)
+       VALUES (?, ?, ?, ?, ?, '{}', '[]', ?)`,
+      [student.admission_no, studentClass, subject, now, durationMs, now],
+      (insertErr) => {
+        if (insertErr) {
+          console.error("Student exam attempt creation failed:", insertErr);
+          return res.status(500).send("Unable to start or resume this examination.");
         }
+        db.get(
+          `SELECT started_at, duration_ms, answers, flags, current_index, updated_at FROM exam_attempts
+           WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+          [student.admission_no, studentClass, subject],
+          (attemptErr, attempt) => {
+            if (attemptErr || !attempt) {
+              console.error("Student exam attempt load failed:", attemptErr || "Attempt record missing.");
+              return res.status(500).send("Unable to load your examination progress.");
+            }
 
-        let parsedData;
-        try { parsedData = JSON.parse(rawData); } catch(e) { return res.send("Corrupt Exam File"); }
+            let savedAnswers;
+            let savedFlags;
+            try {
+              savedAnswers = JSON.parse(attempt.answers || "{}");
+              savedFlags = JSON.parse(attempt.flags || "[]");
+            } catch (progressErr) {
+              console.error("Student exam progress data is invalid:", progressErr);
+              return res.status(500).send("Your saved examination progress could not be read. Contact the administrator.");
+            }
 
-        // --- TIMING LOGIC START ---
-    // If the student switches subjects or starts fresh, we set the timer
-    // We use a unique key per subject so timing doesn't clash
-    const timerKey = `start_${subject}_${studentClass}`;
+            const timerKey = `start_${subject}_${studentClass}`;
+            const durationKey = `duration_${subject}`;
+            req.session[timerKey] = attempt.started_at;
+            req.session[durationKey] = attempt.duration_ms;
+            req.session[`answers_${subject}_${studentClass}`] = savedAnswers;
+            req.session[`flags_${subject}_${studentClass}`] = savedFlags;
+            const timeLeftMs = Math.max(
+              0,
+              attempt.duration_ms - (Date.now() - attempt.started_at)
+            );
+            const safeQuestions = paper.examData.questions.map(({ text, options, image }) => ({
+              text,
+              options,
+              image: image || "",
+            }));
 
-    if (!req.session[timerKey]) {
-      req.session[timerKey] = Date.now();
-      // Use duration from JSON file, or default to 40 mins
-      req.session[`duration_${subject}`] =
-        (parsedData.duration || 40) * 60 * 1000;
-    }
-
-    const startTime = req.session[timerKey];
-    const duration = req.session[`duration_${subject}`];
-    const timeLeftMs = Math.max(0, duration - (Date.now() - startTime));
-    // --- TIMING LOGIC END ---
-
-    const safeQuestions = parsedData.questions.map(({ text, options, image }) => ({
-      text,
-      options,
-      image: image || "",
-    }));
-
-    res.render("exam", {
-      student: req.session.student,
-      timeLeft: timeLeftMs, // Pass this to EJS
-      exam: {
-    subject: subject,
-    questions: safeQuestions,
-    duration: parsedData.duration || 40,
-      },
-    });
-  }); // End fs.readFile
-  } catch (err) {
-    console.error("Error loading exam:", err);
-    res.status(500).send("Internal Server Error");
-  }
+            res.render("exam", {
+              student,
+              timeLeft: timeLeftMs,
+              savedAnswers,
+              savedFlags,
+              savedCurrentIndex: attempt.current_index,
+              progressUpdatedAt: attempt.updated_at,
+              exam: {
+                subject,
+                questions: safeQuestions,
+                duration: paper.durationMinutes,
+              },
+            });
+          }
+        );
+      }
+    );
   }
 });
 

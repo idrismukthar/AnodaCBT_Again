@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Student Dashboard</title>
+  <link rel="stylesheet" href="/styles/tlmps-student.css">
+</head>
+<body class="student-dashboard-page" data-greeting="<%= student.m_name || student.l_name || 'there' %>">
+  <header class="student-topbar">
+    <div class="student-brand">
+      <img src="/passports/tlmps_llogo.png" alt="TLMPS logo">
+      <div>
+        <strong>The Leaders Memorial Private School</strong>
+        <span>Student Examination Portal</span>
+      </div>
+    </div>
+    <a class="student-logout" href="/logout">Sign out</a>
+  </header>
+
+  <main class="dashboard-shell">
+    <section class="student-profile" aria-label="Student information">
+      <img src="/passports/<%= student.url || 'default.jfif' %>" alt="<%= student.surname %>" onerror="this.style.display='none'">
+      <div>
+        <h1><%= student.surname %> <%= student.m_name || '' %> <%= student.l_name || '' %></h1>
+        <p>Admission number: <strong><%= student.admission_no %></strong></p>
+      </div>
+      <div class="profile-class">
+        <span>Class</span>
+        <strong><%= student.class %></strong>
+      </div>
+    </section>
+
+    <section class="dashboard-card">
+      <h2>Available examination papers</h2>
+      <p>Choose one paper and confirm before the timer begins.</p>
+      <div class="warning-strip">EXAMINATION MALPRACTICE IS A SERIOUS OFFENCE. DO NOT LEAVE THE EXAMINATION PAGE ONCE YOU START.</div>
+      <div class="subject-grid">
+        <% if (availableExams && availableExams.length > 0) { %>
+          <% availableExams.forEach(paper => { %>
+            <article class="subject-card">
+              <strong><%= paper.subject %></strong>
+              <% if (paper.unavailable) { %>
+                <span class="subject-unavailable">Paper unavailable. Contact the administrator.</span>
+              <% } else { %>
+                <a href="/start-exam/<%= encodeURIComponent(paper.subject) %>"
+                   class="exam-start-link"
+                   data-subject="<%= paper.subject %>"
+                   data-duration="<%= paper.durationMinutes %>"
+                   data-resume="<%= paper.hasAttempt %>">
+                  <%= paper.hasAttempt ? 'Resume exam' : 'Start examination' %>
+                </a>
+              <% } %>
+            </article>
+          <% }); %>
+        <% } else { %>
+          <div class="no-exams">
+            <strong>No active examination papers</strong>
+            Contact the administrator if an examination should be available for <%= student.class %>.
+          </div>
+        <% } %>
+      </div>
+    </section>
+  </main>
+  <script>
+    const studentGreetingName = document.body.dataset.greeting;
+    document.querySelectorAll(".exam-start-link").forEach((link) => {
+      link.addEventListener("click", (event) => {
+        event.preventDefault();
+        const action = link.dataset.resume === "true" ? "resume" : "start";
+        const confirmation =
+          `Hi ${studentGreetingName}, are you ready to ${action} ${link.dataset.subject} examination now?\n` +
+          `This paper lasts ${link.dataset.duration} minutes. The timer starts once you click "OK".`;
+        if (window.confirm(confirmation)) window.location.href = link.href;
+      });
+    });
+  </script>
+</body>
+</html>

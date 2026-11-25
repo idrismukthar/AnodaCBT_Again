@@ -26,6 +26,7 @@
     "express": "^5.2.1",
     "express-rate-limit": "^8.2.1",
     "express-session": "^1.18.2",
+    "mathjax-full": "^3.2.1",
     "multer": "^2.0.2",
     "sqlite3": "^5.1.7",
     "xlsx": "^0.18.5"

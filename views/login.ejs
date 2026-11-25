@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Student Login</title>
+  <link rel="stylesheet" href="/styles/tlmps-student.css">
+</head>
+<body class="student-login-page">
+  <div class="login-shell">
+    <section class="login-brand" aria-label="School information">
+      <img src="/passports/tlmps_llogo.png" alt="TLMPS logo">
+      <div>
+        <h1>The Leaders Memorial Private School</h1>
+        <p>Computer-Based Testing Portal</p>
+      </div>
+      <small>Secure examination access</small>
+    </section>
+    <main class="login-card">
+      <h2>Student Sign In</h2>
+      <p class="intro">Enter your details exactly as they appear on your school record.</p>
+      <% if (error) { %>
+        <div class="login-error" role="alert"><%= error %></div>
+      <% } %>
+      <form action="/login" method="POST" autocomplete="off">
+        <label for="admissionNo">Admission number</label>
+        <input id="admissionNo" type="text" name="admission_no" autocomplete="off" required>
+
+        <label for="studentSurname">Surname</label>
+        <input id="studentSurname" type="text" name="surname" autocomplete="off" required style="text-transform: uppercase;">
+
+        <label for="studentClass">Class</label>
+        <select id="studentClass" name="student_class" required>
+          <option value="">Select your class</option>
+          <optgroup label="Junior Secondary">
+            <option value="JSS1">JSS 1</option>
+            <option value="JSS2">JSS 2</option>
+            <option value="JSS3">JSS 3</option>
+          </optgroup>
+          <optgroup label="Senior Secondary">
+            <option value="SSS1">SSS 1</option>
+            <option value="SSS2">SSS 2</option>
+            <option value="SSS3">SSS 3</option>
+          </optgroup>
+        </select>
+        <button class="login-submit" type="submit">Sign in to dashboard</button>
+      </form>
+    </main>
+  </div>
+</body>
+</html>
