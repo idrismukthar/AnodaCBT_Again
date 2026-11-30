@@ -52,47 +52,54 @@
 
     <section class="card">
       <h2 class="section-title">Live Exam Management</h2>
-      <p class="field-label">Filter by term</p>
       <div class="filter-row">
+        <select id="sessionFilter" class="field-input" aria-label="Filter papers by academic session">
+          <option value="all">All academic sessions</option>
+          <% academicSessions.slice().reverse().forEach(session => { %>
+            <option value="<%= session %>" <%= session === currentAcademicSession ? "selected" : "" %>><%= session %></option>
+          <% }) %>
+        </select>
         <select id="termFilter" class="field-input" aria-label="Filter papers by term">
           <option value="all">All terms</option>
-          <option value="first">First term</option>
-          <option value="second">Second term</option>
-          <option value="third">Third term</option>
+          <option value="First Term">First term</option>
+          <option value="Second Term">Second term</option>
+          <option value="Third Term">Third term</option>
         </select>
         <input id="examSearch" class="field-input" type="search" placeholder="Search subject or class">
       </div>
-      <p id="termMessage" class="helper">Showing all available examination papers.</p>
+      <div id="examClassTabs" class="class-tabs" role="group" aria-label="Choose a class">
+        <% ["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"].forEach((className, index) => { %>
+          <button type="button" class="button button-small" data-class="<%= className %>" aria-pressed="<%= index === 0 ? "true" : "false" %>"><%= className %></button>
+        <% }) %>
+      </div>
+      <p id="termMessage" class="helper" aria-live="polite"></p>
 
       <div id="examList" class="exam-list">
         <% if (!files.length) { %>
           <div class="empty-state">No examination files were found in the exam folder.</div>
         <% } %>
-        <% files.forEach(file => {
-          const termMatch = file.match(/(First|Second|Third)/i);
-          const fileTerm = termMatch ? termMatch[0].toLowerCase() : "other";
-          const cleanName = file.replace(/\.json$/i, "");
-          const classMatch = cleanName.match(/(JSS\d|SSS\d)/i);
-          const className = classMatch ? classMatch[0] : "EXAM";
-          const subjectDisplay = cleanName.split(className)[1]?.replace(/_/g, " ").trim() || cleanName;
+        <% files.forEach(paper => {
           const isActive = activeExams.some(exam =>
-            exam.subject.toLowerCase() === subjectDisplay.toLowerCase() &&
-            exam.class.toLowerCase() === className.toLowerCase() &&
+            exam.subject.toLowerCase() === paper.subject.toLowerCase() &&
+            exam.class.toLowerCase() === paper.className.toLowerCase() &&
+            exam.paper_file === paper.fileName &&
             exam.is_active === 1
           );
         %>
-          <article class="exam-row exam-item" data-term="<%= fileTerm %>" data-name="<%= cleanName.toLowerCase() %>">
+          <article class="exam-row exam-item" data-session="<%= paper.academicSession %>" data-term="<%= paper.term %>"
+            data-class="<%= paper.className %>" data-name="<%= `${paper.subject} ${paper.className}`.toLowerCase() %>">
             <div class="exam-meta">
-              <span class="pill class-pill"><%= className %></span>
+              <span class="pill class-pill"><%= paper.className %></span>
               <span>
-                <span class="exam-name"><%= subjectDisplay %></span>
-                <small class="exam-file"><%= file %></small>
+                <span class="exam-name"><%= paper.subject %></span>
+                <small class="exam-file"><%= paper.academicSession %> · <%= paper.term %> · <%= paper.fileName %></small>
               </span>
             </div>
-            <label class="switch" title="Toggle <%= subjectDisplay %> for <%= className %>">
+            <label class="switch" title="Toggle <%= paper.subject %> for <%= paper.className %>">
               <input class="exam-toggle" type="checkbox" <%= isActive ? "checked" : "" %>
-                data-subject="<%= subjectDisplay %>" data-class="<%= className %>"
-                aria-label="Activate <%= subjectDisplay %> for <%= className %>">
+                data-subject="<%= paper.subject %>" data-class="<%= paper.className %>"
+                data-file="<%= paper.fileName %>"
+                aria-label="Activate <%= paper.subject %> for <%= paper.className %>">
               <span class="switch-track"></span>
             </label>
           </article>
@@ -104,25 +111,41 @@
   </main>
 
   <script>
+    const sessionFilter = document.getElementById("sessionFilter");
     const termFilter = document.getElementById("termFilter");
     const examSearch = document.getElementById("examSearch");
     const examMessage = document.getElementById("examMessage");
+    let selectedClass = "JSS1";
 
     function filterExams() {
+      const session = sessionFilter.value;
       const term = termFilter.value;
       const query = examSearch.value.trim().toLowerCase();
       let visible = 0;
       document.querySelectorAll(".exam-item").forEach((item) => {
-        const show = (term === "all" || item.dataset.term === term) && item.dataset.name.includes(query);
+        const show = item.dataset.class === selectedClass &&
+          (session === "all" || item.dataset.session === session) &&
+          (term === "all" || item.dataset.term === term) &&
+          item.dataset.name.includes(query);
         item.hidden = !show;
         if (show) visible++;
       });
       document.getElementById("termMessage").textContent =
-        `Showing ${visible} examination paper${visible === 1 ? "" : "s"}.`;
+        `Showing ${visible} paper${visible === 1 ? "" : "s"} for ${selectedClass}, ${session === "all" ? "all sessions" : session}, ${term === "all" ? "all terms" : term}.`;
     }
 
+    sessionFilter.addEventListener("change", filterExams);
     termFilter.addEventListener("change", filterExams);
     examSearch.addEventListener("input", filterExams);
+    document.getElementById("examClassTabs").addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-class]");
+      if (!button) return;
+      selectedClass = button.dataset.class;
+      document.querySelectorAll("#examClassTabs [data-class]").forEach((tab) => {
+        tab.setAttribute("aria-pressed", String(tab === button));
+      });
+      filterExams();
+    });
 
     document.querySelectorAll(".exam-toggle").forEach((toggle) => {
       toggle.addEventListener("change", async () => {
@@ -137,6 +160,7 @@
             body: JSON.stringify({
               subject: toggle.dataset.subject,
               studentClass: toggle.dataset.class,
+              fileName: toggle.dataset.file,
               action: toggle.checked ? "activate" : "deactivate"
             })
           });
@@ -152,6 +176,8 @@
         }
       });
     });
+
+    filterExams();
 
     const studentResults = document.getElementById("submittedStudentList");
     const studentMessage = document.getElementById("studentMessage");

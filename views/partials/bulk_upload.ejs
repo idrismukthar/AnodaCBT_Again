@@ -5,7 +5,7 @@
   <div class="upload-instructions">
     <strong>How to prepare and upload your questions</strong>
     <ol>
-      <li>Select the term, class, subject, and exam duration below.</li>
+      <li>Select the academic session, term, class, subject, and exam duration below.</li>
       <li>Download the Excel template. Keep the column headings unchanged.</li>
       <li>Enter one question per row. Fill in <strong>Question</strong> and all four answer columns: <strong>A</strong>, <strong>B</strong>, <strong>C</strong>, and <strong>D</strong>.</li>
       <li>In <strong>Correct_Index</strong>, enter a number for the correct option: <strong>0 for A</strong>, <strong>1 for B</strong>, <strong>2 for C</strong>, or <strong>3 for D</strong>. For example, if option C is correct, type <strong>2</strong>—not the letter C.</li>
@@ -16,6 +16,14 @@
   </div>
 
   <div class="control-grid" style="margin-top:18px">
+    <div class="field">
+      <label class="field-label" for="bulkSession">Academic session</label>
+      <select class="field-input" id="bulkSession">
+        <% academicSessions.slice().reverse().forEach(session => { %>
+          <option value="<%= session %>" <%= session === currentAcademicSession ? "selected" : "" %>><%= session %></option>
+        <% }) %>
+      </select>
+    </div>
     <div class="field">
       <label class="field-label" for="bulkTerm">Term</label>
       <select class="field-input" id="bulkTerm">

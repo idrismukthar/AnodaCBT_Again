@@ -243,9 +243,13 @@ Only a staff member who has been given an account can use the question-setting a
 1. Sign in at `http://localhost:3000/teacher`.
 2. Open **Question Setter**.
 3. Select **New Exam**.
-4. Choose the term, class, subject, and duration.
+4. Choose the academic session, term, class, subject, and duration. Sessions are generated each year starting with `2025/2026`, so no annual code edit is needed.
 5. Add each question and its four answer choices.
 6. Select the correct answer and save the paper.
+
+The **Exam Library** filters saved papers by session and term, then by class. You can edit or download a paper, or delete it after deactivating it; deletion is refused while the paper has an unfinished student attempt. The dark-mode button is in the top navigation on staff and superadmin pages, and its preference is remembered in that browser.
+
+On the first start after this update, older papers that do not yet have session metadata are assigned to the current generated session. Use **Edit** in the Exam Library to assign a different session where appropriate.
 
 ### Add many questions from Excel
 
@@ -253,7 +257,7 @@ Bulk upload is a feature inside **Question Setter**, not a separate project:
 
 1. Sign in as a superadmin and open **Question Setter**.
 2. Select **Bulk Upload Questions**. You can also use `http://localhost:3000/admin/bulk-upload`; it opens the same tool.
-3. Select the term, class, subject, and exam duration.
+3. Select the academic session, term, class, subject, and exam duration.
 4. Select **Download Excel Template**. Keep the column headings exactly as they are.
 5. Remove the example row and add one question per spreadsheet row. Fill in `Question`, `A`, `B`, `C`, and `D`.
 6. In `Correct_Index`, enter a **number**, not a letter:

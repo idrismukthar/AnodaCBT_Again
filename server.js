@@ -39,7 +39,10 @@ db.serialize(() => {
     )`
   );
   db.run(
-    `CREATE TABLE IF NOT EXISTS active_exams (subject TEXT, class TEXT, is_active INTEGER, PRIMARY KEY (subject, class))`
+    `CREATE TABLE IF NOT EXISTS active_exams (
+      subject TEXT, class TEXT, is_active INTEGER, paper_file TEXT,
+      PRIMARY KEY (subject, class)
+    )`
   );
   db.run(
     `CREATE TABLE IF NOT EXISTS students (admission_no TEXT PRIMARY KEY, class TEXT, surname TEXT, subjects TEXT)`
@@ -66,6 +69,7 @@ db.serialize(() => {
     flags TEXT NOT NULL DEFAULT '[]',
     current_index INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
+    paper_file TEXT,
     PRIMARY KEY (admission_no, class, subject)
   )`);
 
@@ -124,6 +128,100 @@ function allDb(sql, params = []) {
 }
 
 const VALID_CLASSES = new Set(["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"]);
+const ACADEMIC_SESSION_START_YEAR = 2025;
+const EXAM_TERMS = ["First Term", "Second Term", "Third Term"];
+
+function getAcademicSessions() {
+  const currentYear = Math.max(ACADEMIC_SESSION_START_YEAR, new Date().getFullYear());
+  return Array.from(
+    { length: currentYear - ACADEMIC_SESSION_START_YEAR + 1 },
+    (_, index) => {
+      const year = ACADEMIC_SESSION_START_YEAR + index;
+      return `${year}/${year + 1}`;
+    }
+  );
+}
+
+function getCurrentAcademicSession() {
+  const year = Math.max(ACADEMIC_SESSION_START_YEAR, new Date().getFullYear());
+  return `${year}/${year + 1}`;
+}
+
+function normalizeAcademicSession(value) {
+  return getAcademicSessions().includes(value) ? value : null;
+}
+
+function getExamMetadata(fileName) {
+  const stem = path.basename(fileName).replace(/\.json$/i, "");
+  const sessionMatch = stem.match(/^(\d{4})-(\d{4})_(?=(?:First|Second|Third)[ _]?Term_)/i);
+  let storedSession = null;
+  if (!sessionMatch) {
+    const filePath = path.join(__dirname, "data", "exams", path.basename(fileName));
+    if (fs.existsSync(filePath)) {
+      const examData = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      storedSession = normalizeAcademicSession(examData.academicSession);
+    }
+  }
+  const academicSession = sessionMatch
+    ? `${sessionMatch[1]}/${sessionMatch[2]}`
+    : storedSession || getCurrentAcademicSession();
+  const termStem = sessionMatch ? stem.slice(sessionMatch[0].length) : stem;
+  const termMatch = termStem.match(/^(First|Second|Third)[ _]?Term_/i);
+  const term = termMatch
+    ? `${termMatch[1][0].toUpperCase()}${termMatch[1].slice(1).toLowerCase()} Term`
+    : "Other";
+  const remaining = termMatch ? termStem.slice(termMatch[0].length) : termStem;
+  const classMatch = remaining.match(/^(JSS|SSS)[ _]?([1-3])(?:_|$)/i);
+  const className = classMatch ? `${classMatch[1].toUpperCase()}${classMatch[2]}` : "EXAM";
+  const subject = classMatch
+    ? remaining.slice(classMatch[0].length).replace(/_/g, " ").trim()
+    : remaining.replace(/_/g, " ").trim();
+
+  return {
+    fileName: path.basename(fileName),
+    displayName: stem.replace(/_/g, " "),
+    academicSession,
+    term,
+    className,
+    subject,
+  };
+}
+
+function getExamFiles() {
+  const examsDirectory = path.join(__dirname, "data", "exams");
+  return fs.readdirSync(examsDirectory)
+    .filter((fileName) => path.extname(fileName).toLowerCase() === ".json")
+    .map(getExamMetadata);
+}
+
+async function ensureLegacyPaperSessions() {
+  const examsDirectory = path.join(__dirname, "data", "exams");
+  const fileNames = fs.readdirSync(examsDirectory)
+    .filter((fileName) => path.extname(fileName).toLowerCase() === ".json");
+  for (const fileName of fileNames) {
+    const stem = path.basename(fileName).replace(/\.json$/i, "");
+    if (/^\d{4}-\d{4}_(?=(?:First|Second|Third)[ _]?Term_)/i.test(stem)) continue;
+    const filePath = path.join(examsDirectory, fileName);
+    let examData;
+    try {
+      examData = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
+    } catch (error) {
+      throw new Error(`Could not read legacy exam paper ${fileName}: ${error.message}`);
+    }
+    if (!examData || !Array.isArray(examData.questions)) {
+      throw new Error(`Legacy exam paper ${fileName} does not contain a valid questions list.`);
+    }
+    if (normalizeAcademicSession(examData.academicSession)) continue;
+    examData.academicSession = getCurrentAcademicSession();
+    await fs.promises.writeFile(filePath, JSON.stringify(examData, null, 2));
+  }
+}
+
+function isSafeExamFileName(fileName) {
+  return typeof fileName === "string" &&
+    path.basename(fileName) === fileName &&
+    path.extname(fileName).toLowerCase() === ".json";
+}
 
 function subjectLevelForClass(studentClass) {
   if (!VALID_CLASSES.has(studentClass)) return null;
@@ -142,19 +240,27 @@ function subjectNamesMatch(first, second) {
 }
 
 function findExamFileName(studentClass, subject) {
-  const examsDir = path.join(__dirname, "data", "exams");
-  return fs.readdirSync(examsDir).find((fileName) => {
-    if (path.extname(fileName).toLocaleLowerCase() !== ".json") return false;
-    const parts = path.basename(fileName).replace(/\.json$/i, "").split("_");
-    const classIndex = parts.findIndex((part) => part.toLocaleUpperCase() === studentClass.toLocaleUpperCase());
-    if (classIndex < 0) return false;
-    return subjectNamesMatch(parts.slice(classIndex + 1).join(" "), subject);
-  });
+  const matches = getExamFiles().filter((paper) =>
+    paper.className.toUpperCase() === studentClass.toUpperCase() &&
+    subjectNamesMatch(paper.subject, subject)
+  );
+  const currentSession = getCurrentAcademicSession();
+  const sessionYear = (paper) => Number(paper.academicSession.split("/")[0]) || 0;
+  matches.sort((first, second) => sessionYear(second) - sessionYear(first));
+  return (
+    matches.find((paper) => paper.academicSession === currentSession)?.fileName ||
+    matches[0]?.fileName
+  );
 }
 
-function loadExamPaper(studentClass, subject) {
-  const fileName = findExamFileName(studentClass, subject);
+function loadExamPaper(studentClass, subject, preferredFileName = null) {
+  const fileName = preferredFileName || findExamFileName(studentClass, subject);
   if (!fileName) throw new Error(`Exam file not found for ${subject} in ${studentClass}.`);
+  if (!isSafeExamFileName(fileName)) throw new Error("The selected examination file name is invalid.");
+  const metadata = getExamMetadata(fileName);
+  if (metadata.className !== studentClass || !subjectNamesMatch(metadata.subject, subject)) {
+    throw new Error(`Exam file ${fileName} does not match ${subject} in ${studentClass}.`);
+  }
 
   const filePath = path.join(__dirname, "data", "exams", fileName);
   const examData = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -370,6 +476,47 @@ async function ensureCompletedExamsSchema() {
   }
 }
 
+async function ensureExamPaperSelectionSchema() {
+  for (const tableName of ["active_exams", "exam_attempts"]) {
+    const columns = await allDb(`PRAGMA table_info(${tableName})`);
+    if (!columns.some((column) => column.name === "paper_file")) {
+      await runDb(`ALTER TABLE ${tableName} ADD COLUMN paper_file TEXT`);
+    }
+  }
+
+  await ensureLegacyPaperSessions();
+  const activeRows = await allDb(
+    `SELECT subject, class FROM active_exams
+     WHERE is_active = 1 AND (paper_file IS NULL OR paper_file = '')`
+  );
+  for (const row of activeRows) {
+    const fileName = findExamFileName(row.class, row.subject);
+    if (fileName) {
+      await runDb(
+        `UPDATE active_exams SET paper_file = ?
+         WHERE subject = ? COLLATE NOCASE AND class = ? AND is_active = 1
+           AND (paper_file IS NULL OR paper_file = '')`,
+        [fileName, row.subject, row.class]
+      );
+    }
+  }
+  const attempts = await allDb(
+    `SELECT admission_no, class, subject FROM exam_attempts
+     WHERE paper_file IS NULL OR paper_file = ''`
+  );
+  for (const attempt of attempts) {
+    const fileName = findExamFileName(attempt.class, attempt.subject);
+    if (fileName) {
+      await runDb(
+        `UPDATE exam_attempts SET paper_file = ?
+         WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE
+           AND (paper_file IS NULL OR paper_file = '')`,
+        [fileName, attempt.admission_no, attempt.class, attempt.subject]
+      );
+    }
+  }
+}
+
 function logStaffActivity(actorId, targetId, action, callback) {
   db.run(
     `INSERT INTO staff_activity (actor_staff_id, target_staff_id, action) VALUES (?, ?, ?)`,
@@ -416,7 +563,8 @@ function logStaffChangeResponse(res, actorId, targetId, action, successMessage) 
   });
 }
 ["data/exams", "public/exam_images"].forEach((dir) => {
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const directory = path.join(__dirname, dir);
+  if (!fs.existsSync(directory)) fs.mkdirSync(directory, { recursive: true });
 });
 
 // --- 2. CONFIG ---
@@ -618,6 +766,8 @@ app.get("/setter", requireStaffPage, (req, res) => {
   res.render("setter", {
     user: req.session.teacher,
     bulkMode: req.session.teacher.role === "superadmin" && req.query.mode === "bulk",
+    academicSessions: getAcademicSessions(),
+    currentAcademicSession: getCurrentAcademicSession(),
   });
 });
 
@@ -786,10 +936,12 @@ app.delete("/admin/subjects/:id", requireSuperadmin, async (req, res) => {
 });
 
 app.get("/admin", requireSuperadminPage, (req, res) => {
-  const examDir = path.join(__dirname, "data", "exams");
-  let files = [];
-  if (fs.existsSync(examDir)) {
-    files = fs.readdirSync(examDir).filter((f) => f.endsWith(".json"));
+  let files;
+  try {
+    files = getExamFiles();
+  } catch (error) {
+    console.error("Exam paper list load failed:", error);
+    return res.status(500).send("Unable to load the admin control panel.");
   }
 
   db.all(`SELECT * FROM active_exams`, (err, activeExams) => {
@@ -797,7 +949,17 @@ app.get("/admin", requireSuperadminPage, (req, res) => {
       console.error("Active exam list load failed:", err);
       return res.status(500).send("Unable to load the admin control panel.");
     }
-    res.render("superadmin", { user: req.session.teacher, files, activeExams });
+    const resolvedActiveExams = activeExams.map((exam) => ({
+      ...exam,
+      paper_file: exam.paper_file || findExamFileName(exam.class, exam.subject),
+    }));
+    res.render("superadmin", {
+      user: req.session.teacher,
+      files,
+      activeExams: resolvedActiveExams,
+      academicSessions: getAcademicSessions(),
+      currentAcademicSession: getCurrentAcademicSession(),
+    });
   });
 });
 
@@ -1199,11 +1361,25 @@ app.get("/admin/results", requireSuperadmin, (req, res) => {
 });
 
 app.post("/admin/toggle-exam", requireSuperadmin, (req, res) => {
-  const { subject, studentClass, action } = req.body;
+  const { subject, studentClass, action, fileName } = req.body;
   if (!["activate", "deactivate"].includes(action)) {
     return res.status(400).json({ success: false, message: "Choose an exam activation or deactivation action." });
   }
+  if (!VALID_CLASSES.has(studentClass) || !subjectNameIsValid(subject)) {
+    return res.status(400).json({ success: false, message: "Choose a valid class and subject." });
+  }
+  if (fileName !== undefined && !isSafeExamFileName(fileName)) {
+    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
+  }
   const is_active = action === "activate" ? 1 : 0;
+  const selectedFile = isSafeExamFileName(fileName) ? fileName : findExamFileName(studentClass, subject);
+  const selectedPaper = selectedFile ? getExamMetadata(selectedFile) : null;
+  if (!selectedPaper ||
+      selectedPaper.className !== studentClass ||
+      !subjectNamesMatch(selectedPaper.subject, subject) ||
+      !fs.existsSync(path.join(__dirname, "data", "exams", selectedFile))) {
+    return res.status(400).json({ success: false, message: "Choose a saved paper for this class and subject." });
+  }
 
   ensureSubjectForClass(studentClass, subject, (subjectErr, isRegistered) => {
     if (subjectErr) {
@@ -1218,10 +1394,12 @@ app.post("/admin/toggle-exam", requireSuperadmin, (req, res) => {
     }
 
     db.run(
-      `INSERT INTO active_exams (subject, class, is_active)
-              VALUES (?, ?, ?)
-              ON CONFLICT(subject, class) DO UPDATE SET is_active = ?`,
-      [subject.trim(), studentClass, is_active, is_active],
+      `INSERT INTO active_exams (subject, class, is_active, paper_file)
+       VALUES (?, ?, ?, ?)
+       ON CONFLICT(subject, class) DO UPDATE SET
+         is_active = excluded.is_active,
+         paper_file = excluded.paper_file`,
+      [subject.trim(), studentClass, is_active, is_active ? selectedFile : null],
       (err) => {
         if (err) {
           console.error("Exam status update failed:", err);
@@ -1238,14 +1416,19 @@ app.get("/admin/bulk-upload", requireSuperadminPage, (req, res) => {
 });
 
 // --- 4. EXAM API ---
-app.post("/admin/save-exam-file", requireSuperadmin, async (req, res) => {
-  const { term, subject, className, examData } = req.body;
-  if (!["First Term", "Second Term", "Third Term"].includes(term) ||
+async function saveExamPaper(req, res, existingFileName = null) {
+  const { academicSession, term, subject, className, examData } = req.body;
+  const normalizedSession = normalizeAcademicSession(academicSession);
+  if (!normalizedSession || !EXAM_TERMS.includes(term) ||
+      !VALID_CLASSES.has(className) ||
       !Array.isArray(examData?.questions) || examData.questions.length === 0) {
     return res.status(400).json({
       success: false,
-      message: "Choose a valid term and include at least one exam question.",
+      message: "Choose a valid academic session, term, class, and include at least one exam question.",
     });
+  }
+  if (existingFileName && !isSafeExamFileName(existingFileName)) {
+    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
   }
 
   ensureSubjectForClass(className, subject, async (subjectErr, isRegistered) => {
@@ -1263,13 +1446,73 @@ app.post("/admin/save-exam-file", requireSuperadmin, async (req, res) => {
       });
     }
 
-    const fileName = `${term}_${className}_${subject.trim().replace(/\s+/g, "_")}.json`;
+    const fileName =
+      `${normalizedSession.replace("/", "-")}_${term}_${className}_${subject.trim().replace(/\s+/g, "_")}.json`
+        .replace(/\s+/g, "_");
+    const oldPath = existingFileName
+      ? path.join(__dirname, "data", "exams", existingFileName)
+      : null;
+    const filePath = path.join(__dirname, "data", "exams", fileName);
+    if (existingFileName && !fs.existsSync(oldPath)) {
+      return res.status(404).json({ success: false, message: "The saved examination paper no longer exists." });
+    }
+    if (existingFileName) {
+      try {
+        const existingPaper = getExamMetadata(existingFileName);
+        const active = await allDb(
+          `SELECT 1 FROM active_exams
+           WHERE is_active = 1 AND paper_file = ? LIMIT 1`,
+          [existingFileName]
+        );
+        if (active.length) {
+          return res.status(409).json({
+            success: false,
+            message: "Deactivate this paper in Exam Control before editing it.",
+          });
+        }
+        const unfinishedAttempts = await allDb(
+          `SELECT 1 FROM exam_attempts attempt
+           WHERE attempt.subject = ? COLLATE NOCASE AND attempt.class = ?
+             AND (attempt.paper_file = ? OR attempt.paper_file IS NULL OR attempt.paper_file = '')
+             AND NOT EXISTS (
+               SELECT 1 FROM completed_exams completed
+               WHERE completed.admission_no = attempt.admission_no
+                 AND completed.subject = attempt.subject COLLATE NOCASE
+                 AND completed.class = attempt.class
+             )
+           LIMIT 1`,
+          [existingPaper.subject, existingPaper.className, existingFileName]
+        );
+        if (unfinishedAttempts.length) {
+          return res.status(409).json({
+            success: false,
+            message: "This paper has an unfinished student attempt and cannot be edited yet.",
+          });
+        }
+      } catch (error) {
+        console.error("Exam paper edit safety check failed:", error);
+        return res.status(500).json({
+          success: false,
+          message: "The paper could not be checked for active student attempts.",
+        });
+      }
+    }
+    if (fileName !== existingFileName && fs.existsSync(filePath)) {
+      return res.status(409).json({
+        success: false,
+        message: "A paper already exists for this session, term, class, and subject.",
+      });
+    }
+
+    const paperData = { ...examData, subject: subject.trim(), academicSession: normalizedSession };
     try {
-      await fs.promises.writeFile(
-        path.join(__dirname, "data", "exams", fileName),
-        JSON.stringify(examData, null, 2)
-      );
-      res.json({ success: true });
+      await fs.promises.writeFile(filePath, JSON.stringify(paperData, null, 2), {
+        flag: fileName === existingFileName ? "w" : "wx",
+      });
+      if (existingFileName && fileName !== existingFileName) {
+        await fs.promises.unlink(oldPath);
+      }
+      res.json({ success: true, fileName });
     } catch (err) {
       console.error("Exam paper save failed:", err);
       res.status(500).json({
@@ -1278,19 +1521,117 @@ app.post("/admin/save-exam-file", requireSuperadmin, async (req, res) => {
       });
     }
   });
+}
+
+app.post("/admin/save-exam-file", requireSuperadmin, (req, res) => {
+  saveExamPaper(req, res);
 });
 
 app.get("/admin/my-exams", requireSuperadmin, (req, res) => {
-    fs.readdir("data/exams", (err, files) => {
-        if (err) return res.json([]);
-        const jsonFiles = files.filter((f) => f.endsWith(".json"));
-        res.json(
-            jsonFiles.map((f) => ({
-                fileName: f,
-                displayName: f.replace(".json", "").replace(/_/g, " "),
-            }))
-        );
-    });
+  try {
+    res.json(getExamFiles());
+  } catch (error) {
+    console.error("Saved exam list load failed:", error);
+    res.status(500).json({ success: false, message: "Saved examination papers could not be loaded." });
+  }
+});
+
+app.get("/admin/api/papers", requireSuperadmin, async (req, res) => {
+  const { fileName } = req.query;
+  if (!isSafeExamFileName(fileName)) {
+    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
+  }
+  const filePath = path.join(__dirname, "data", "exams", fileName);
+  try {
+    const examData = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
+    res.json({ success: true, paper: { ...getExamMetadata(fileName), examData } });
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      return res.status(404).json({ success: false, message: "The saved examination paper was not found." });
+    }
+    console.error("Saved exam load failed:", error);
+    res.status(500).json({ success: false, message: "The saved examination paper could not be loaded." });
+  }
+});
+
+app.get("/admin/api/papers/download", requireSuperadmin, (req, res) => {
+  const { fileName } = req.query;
+  if (!isSafeExamFileName(fileName)) {
+    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
+  }
+  const filePath = path.join(__dirname, "data", "exams", fileName);
+  res.download(filePath, fileName, (error) => {
+    if (!error) return;
+    if (res.headersSent) {
+      console.error("Exam download stream failed:", error);
+      return;
+    }
+    if (error.code === "ENOENT") {
+      return res.status(404).json({ success: false, message: "The saved examination paper was not found." });
+    }
+    console.error("Exam download failed:", error);
+    res.status(500).json({ success: false, message: "The saved examination paper could not be downloaded." });
+  });
+});
+
+app.put("/admin/api/papers", requireSuperadmin, (req, res) => {
+  const { fileName } = req.body;
+  if (!isSafeExamFileName(fileName)) {
+    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
+  }
+  saveExamPaper(req, res, fileName);
+});
+
+app.delete("/admin/api/papers", requireSuperadmin, async (req, res) => {
+  const { fileName } = req.body;
+  if (!isSafeExamFileName(fileName)) {
+    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
+  }
+
+  const filePath = path.join(__dirname, "data", "exams", fileName);
+  if (!fs.existsSync(filePath)) {
+    return res.status(404).json({ success: false, message: "The saved examination paper was not found." });
+  }
+  const paper = getExamMetadata(fileName);
+  try {
+    const active = await allDb(
+      `SELECT 1 FROM active_exams
+       WHERE subject = ? COLLATE NOCASE AND class = ? AND is_active = 1
+         AND paper_file = ? LIMIT 1`,
+      [paper.subject, paper.className, fileName]
+    );
+    if (active.length) {
+      return res.status(409).json({
+        success: false,
+        message: "Deactivate this class and subject before deleting its paper.",
+      });
+    }
+    const unfinishedAttempts = await allDb(
+      `SELECT 1 FROM exam_attempts attempt
+       WHERE attempt.subject = ? COLLATE NOCASE AND attempt.class = ?
+         AND (attempt.paper_file = ? OR attempt.paper_file IS NULL OR attempt.paper_file = '')
+         AND NOT EXISTS (
+           SELECT 1 FROM completed_exams completed
+           WHERE completed.admission_no = attempt.admission_no
+             AND completed.subject = attempt.subject COLLATE NOCASE
+             AND completed.class = attempt.class
+         )
+       LIMIT 1`,
+      [paper.subject, paper.className, fileName]
+    );
+    if (unfinishedAttempts.length) {
+      return res.status(409).json({
+        success: false,
+        message: "This paper has an unfinished student attempt and cannot be deleted yet.",
+      });
+    }
+
+    await fs.promises.unlink(filePath);
+    res.json({ success: true });
+  } catch (error) {
+    console.error("Exam paper deletion failed:", error);
+    res.status(500).json({ success: false, message: "The examination paper could not be deleted." });
+  }
 });
 
 app.post("/admin/upload-image", requireSuperadmin, upload.single("exam_image"), (req, res) => {
@@ -1374,14 +1715,17 @@ app.get("/dashboard", (req, res) => {
   const offeredSubjects = JSON.parse(student.subjects || "[]");
   const level = subjectLevelForClass(student.class);
   db.all(
-    `SELECT subject FROM active_exams WHERE class = ? AND is_active = 1`,
+    `SELECT subject, paper_file FROM active_exams WHERE class = ? AND is_active = 1`,
     [student.class],
     (err, activeRows) => {
       if (err) {
         console.error("Student active exam list load failed:", err);
         return res.status(500).send("Unable to load available examinations.");
       }
-      const activeSubjects = (activeRows || []).map((r) => r.subject);
+      const activePapers = new Map(
+        (activeRows || []).map((row) => [row.subject.toLocaleLowerCase(), row])
+      );
+      const activeSubjects = (activeRows || []).map((row) => row.subject);
       db.all(
         `SELECT subject FROM completed_exams WHERE admission_no = ? AND class = ?`,
         [student.admission_no, student.class],
@@ -1429,7 +1773,8 @@ app.get("/dashboard", (req, res) => {
                   const availableExams = eligibleSubjects.map((subject) => {
                     const attempt = attemptBySubject.get(subject.toLocaleLowerCase());
                     try {
-                      const paper = loadExamPaper(student.class, subject);
+                      const activePaper = activePapers.get(subject.toLocaleLowerCase());
+                      const paper = loadExamPaper(student.class, subject, activePaper?.paper_file);
                       return {
                         subject,
                         durationMinutes: attempt
@@ -1642,7 +1987,9 @@ app.post("/submit-results", (req, res) => {
     if (!studentAnswers || typeof studentAnswers !== "object" || Array.isArray(studentAnswers)) {
       studentAnswers = req.session[`answers_${subject}_${studentClass}`] || {};
     }
-    const fileName = findExamFileName(studentClass, subject);
+    const fileName =
+      req.session[`paper_${subject}_${studentClass}`] ||
+      findExamFileName(studentClass, subject);
 
     if (!fileName)
       return res
@@ -1654,9 +2001,7 @@ app.post("/submit-results", (req, res) => {
           action: "Do not close the page. Tell the administrator that the subject paper is missing, then wait for it to be restored.",
         });
 
-    const examData = JSON.parse(
-      fs.readFileSync(path.join(__dirname, "data", "exams", fileName), "utf8")
-    );
+    const examData = loadExamPaper(studentClass, subject, fileName).examData;
 
     let rawScore = 0;
     examData.questions.forEach((q, idx) => {
@@ -2010,7 +2355,7 @@ app.get("/start-exam/:subject", (req, res) => {
     if (!isRegistered) return res.status(403).send("This subject is no longer registered for your class.");
 
     db.get(
-      `SELECT is_active FROM active_exams WHERE subject = ? COLLATE NOCASE AND class = ?`,
+      `SELECT is_active, paper_file FROM active_exams WHERE subject = ? COLLATE NOCASE AND class = ?`,
       [subject, studentClass],
       (activeErr, activeExam) => {
         if (activeErr) return res.status(500).send("Internal Server Error");
@@ -2022,37 +2367,37 @@ app.get("/start-exam/:subject", (req, res) => {
           (completedErr, completed) => {
             if (completedErr) return res.status(500).send("Internal Server Error");
             if (completed) return res.status(409).send("This examination has already been submitted.");
-            serveExam();
+            serveExam(activeExam.paper_file);
           }
         );
       }
     );
   });
 
-  function serveExam() {
-    let paper;
+  function serveExam(activeFileName) {
+    let activePaper;
     try {
-      paper = loadExamPaper(studentClass, subject);
+      activePaper = loadExamPaper(studentClass, subject, activeFileName);
     } catch (err) {
       console.error("Student exam paper load failed:", err);
       return res.status(500).send("The examination paper could not be loaded. Contact the administrator.");
     }
 
     const now = Date.now();
-    const durationMs = paper.durationMinutes * 60 * 1000;
+    const durationMs = activePaper.durationMinutes * 60 * 1000;
     const student = req.session.student;
     db.run(
       `INSERT OR IGNORE INTO exam_attempts
-       (admission_no, class, subject, started_at, duration_ms, answers, flags, updated_at)
-       VALUES (?, ?, ?, ?, ?, '{}', '[]', ?)`,
-      [student.admission_no, studentClass, subject, now, durationMs, now],
+       (admission_no, class, subject, started_at, duration_ms, answers, flags, updated_at, paper_file)
+       VALUES (?, ?, ?, ?, ?, '{}', '[]', ?, ?)`,
+      [student.admission_no, studentClass, subject, now, durationMs, now, activePaper.fileName],
       (insertErr) => {
         if (insertErr) {
           console.error("Student exam attempt creation failed:", insertErr);
           return res.status(500).send("Unable to start or resume this examination.");
         }
         db.get(
-          `SELECT started_at, duration_ms, answers, flags, current_index, updated_at FROM exam_attempts
+          `SELECT started_at, duration_ms, answers, flags, current_index, updated_at, paper_file FROM exam_attempts
            WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
           [student.admission_no, studentClass, subject],
           (attemptErr, attempt) => {
@@ -2061,45 +2406,74 @@ app.get("/start-exam/:subject", (req, res) => {
               return res.status(500).send("Unable to load your examination progress.");
             }
 
-            let savedAnswers;
-            let savedFlags;
+            const attemptFileName = attempt.paper_file || activePaper.fileName;
+            let paper;
             try {
-              savedAnswers = JSON.parse(attempt.answers || "{}");
-              savedFlags = JSON.parse(attempt.flags || "[]");
-            } catch (progressErr) {
-              console.error("Student exam progress data is invalid:", progressErr);
-              return res.status(500).send("Your saved examination progress could not be read. Contact the administrator.");
+              paper = attemptFileName === activePaper.fileName
+                ? activePaper
+                : loadExamPaper(studentClass, subject, attemptFileName);
+            } catch (paperErr) {
+              console.error("Saved student attempt paper could not be loaded:", paperErr);
+              return res.status(500).send("Your saved examination paper could not be loaded. Contact the administrator.");
             }
 
-            const timerKey = `start_${subject}_${studentClass}`;
-            const durationKey = `duration_${subject}`;
-            req.session[timerKey] = attempt.started_at;
-            req.session[durationKey] = attempt.duration_ms;
-            req.session[`answers_${subject}_${studentClass}`] = savedAnswers;
-            req.session[`flags_${subject}_${studentClass}`] = savedFlags;
-            const timeLeftMs = Math.max(
-              0,
-              attempt.duration_ms - (Date.now() - attempt.started_at)
-            );
-            const safeQuestions = paper.examData.questions.map(({ text, options, image }) => ({
-              text,
-              options,
-              image: image || "",
-            }));
+            const renderAttempt = () => {
+              let savedAnswers;
+              let savedFlags;
+              try {
+                savedAnswers = JSON.parse(attempt.answers || "{}");
+                savedFlags = JSON.parse(attempt.flags || "[]");
+              } catch (progressErr) {
+                console.error("Student exam progress data is invalid:", progressErr);
+                return res.status(500).send("Your saved examination progress could not be read. Contact the administrator.");
+              }
 
-            res.render("exam", {
-              student,
-              timeLeft: timeLeftMs,
-              savedAnswers,
-              savedFlags,
-              savedCurrentIndex: attempt.current_index,
-              progressUpdatedAt: attempt.updated_at,
-              exam: {
-                subject,
-                questions: safeQuestions,
-                duration: paper.durationMinutes,
-              },
-            });
+              const timerKey = `start_${subject}_${studentClass}`;
+              const durationKey = `duration_${subject}`;
+              req.session[timerKey] = attempt.started_at;
+              req.session[durationKey] = attempt.duration_ms;
+              req.session[`paper_${subject}_${studentClass}`] = attemptFileName;
+              req.session[`answers_${subject}_${studentClass}`] = savedAnswers;
+              req.session[`flags_${subject}_${studentClass}`] = savedFlags;
+              const timeLeftMs = Math.max(
+                0,
+                attempt.duration_ms - (Date.now() - attempt.started_at)
+              );
+              const safeQuestions = paper.examData.questions.map(({ text, options, image }) => ({
+                text,
+                options,
+                image: image || "",
+              }));
+
+              res.render("exam", {
+                student,
+                timeLeft: timeLeftMs,
+                savedAnswers,
+                savedFlags,
+                savedCurrentIndex: attempt.current_index,
+                progressUpdatedAt: attempt.updated_at,
+                exam: {
+                  subject,
+                  questions: safeQuestions,
+                  duration: attempt.duration_ms / 60000,
+                },
+              });
+            };
+
+            if (attempt.paper_file) return renderAttempt();
+            db.run(
+              `UPDATE exam_attempts SET paper_file = ?
+               WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE
+                 AND (paper_file IS NULL OR paper_file = '')`,
+              [attemptFileName, student.admission_no, studentClass, subject],
+              (updateErr) => {
+                if (updateErr) {
+                  console.error("Student exam paper selection save failed:", updateErr);
+                  return res.status(500).send("Unable to save the selected paper for this examination attempt.");
+                }
+                renderAttempt();
+              }
+            );
           }
         );
       }
@@ -2121,13 +2495,14 @@ app.use((err, req, res, next) => {
 ensureStaffSchema()
   .then(() => ensureCompletedExamsSchema())
   .then(() => ensureSubjectSchema())
+  .then(() => ensureExamPaperSelectionSchema())
   .then(() => {
     app.listen(serverPort, "0.0.0.0", () => {
       console.log(`🚀 CBT V2 LIVE on LAN port ${serverPort}`);
     });
   })
   .catch((err) => {
-    console.error("Staff account database migration failed; server was not started:", err);
+    console.error("Application database migration failed; server was not started:", err);
     db.close((closeErr) => {
       if (closeErr) console.error("Database close failed after migration error:", closeErr);
       process.exitCode = 1;
