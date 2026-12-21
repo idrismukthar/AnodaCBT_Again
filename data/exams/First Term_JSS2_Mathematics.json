@@ -1,0 +1,226 @@
+{
+  "subject": "Mathematics",
+  "duration": 15,
+  "questions": [
+    {
+      "text": "Express $45,000$ in standard form.",
+      "image": "",
+      "options": [
+        "$4.5 \\times 10^3$",
+        "$4.5 \\times 10^4$",
+        "$45 \\times 10^3$",
+        "$4.5 \\times 10^{-4}$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Write $0.00072$ in standard form.",
+      "image": "",
+      "options": [
+        "$7.2 \\times 10^4$",
+        "$72 \\times 10^{-5}$",
+        "$7.2 \\times 10^{-4}$",
+        "$7.2 \\times 10^{-3}$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Express $3.6 \\times 10^5$ as an ordinary number.",
+      "image": "",
+      "options": [
+        "$36,000$",
+        "$360,000$",
+        "$3,600,000$",
+        "$3,600$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Convert $8.05 \\times 10^{-3}$ to an ordinary decimal number.",
+      "image": "",
+      "options": [
+        "$0.0805$",
+        "$0.000805$",
+        "$0.00805$",
+        "$8,050$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Express $6,200,000$ in standard form.",
+      "image": "",
+      "options": [
+        "$6.2 \\times 10^5$",
+        "$6.2 \\times 10^6$",
+        "$62 \\times 10^5$",
+        "$6.2 \\times 10^{-6}$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Expand $3(2x - 5)$.",
+      "image": "",
+      "options": [
+        "$6x - 5$",
+        "$5x - 15$",
+        "$6x - 15$",
+        "$6x + 15$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Expand and simplify $(x + 3)(x + 2)$.",
+      "image": "",
+      "options": [
+        "$x^2 + 5x + 6$",
+        "$x^2 + 6x + 5$",
+        "$x^2 + 5x + 5$",
+        "$2x + 5$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Expand $(y - 4)(y + 3)$.",
+      "image": "",
+      "options": [
+        "$y^2 + y - 12$",
+        "$y^2 - y - 12$",
+        "$y^2 - 7y - 12$",
+        "$y^2 - y + 12$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Factorise completely: $6x + 15$.",
+      "image": "",
+      "options": [
+        "$6(x + 15)$",
+        "$3(2x + 15)$",
+        "$3(2x + 5)$",
+        "$2(3x + 5)$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Factorise completely: $4a^2 - 8a$.",
+      "image": "",
+      "options": [
+        "$4(a^2 - 2a)$",
+        "$a(4a - 8)$",
+        "$4a(a - 2)$",
+        "$2a(2a - 8)$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Simplify $x^4 \\times x^3$.",
+      "image": "",
+      "options": [
+        "$x^{12}$",
+        "$x^7$",
+        "$x^1$",
+        "$2x^7$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Simplify $y^8 \\div y^3$.",
+      "image": "",
+      "options": [
+        "$y^{11}$",
+        "$y^{24}$",
+        "$y^5$",
+        "$y^{-5}$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "What is the value of $5^0 + 2^0$?",
+      "image": "",
+      "options": [
+        "$0$",
+        "$1$",
+        "$2$",
+        "$7$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Express $3^{-2}$ as a simple fraction.",
+      "image": "",
+      "options": [
+        "$-6$",
+        "$-9$",
+        "$\\frac{1}{6}$",
+        "$\\frac{1}{9}$"
+      ],
+      "correct": 3
+    },
+    {
+      "text": "Simplify $(m^3)^4$.",
+      "image": "",
+      "options": [
+        "$m^7$",
+        "$m^{12}$",
+        "$m^{81}$",
+        "$4m^3$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Find the simple interest on ₦4,000 for $3$ years at $5\\%$ per annum.",
+      "image": "",
+      "options": [
+        "₦200",
+        "₦400",
+        "₦600",
+        "₦1,200"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "A trader bought a bag for ₦2,500 and sold it for ₦3,000. Calculate the profit made.",
+      "image": "",
+      "options": [
+        "₦200",
+        "₦300",
+        "₦500",
+        "₦5,500"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "A phone bought for ₦20,000 and later sold at a loss of ₦3,500. What was the selling price?",
+      "image": "",
+      "options": [
+        "₦16,500",
+        "₦17,500",
+        "₦23,500",
+        "₦15,500"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "The marked price of a shirt is ₦5,000. If a $10\\%$ discount is given, how much is the discount?",
+      "image": "",
+      "options": [
+        "₦50",
+        "₦500",
+        "₦4,500",
+        "₦5,500"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "A pair of shoes costs ₦8,000. How much will a customer pay after receiving a $20\\%$ discount?",
+      "image": "",
+      "options": [
+        "₦1,600",
+        "₦6,000",
+        "₦6,400",
+        "₦7,800"
+      ],
+      "correct": 2
+    }
+  ]
+}

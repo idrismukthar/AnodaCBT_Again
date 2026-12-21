@@ -1,0 +1,226 @@
+{
+  "subject": "Physical and Health Education",
+  "duration": 15,
+  "questions": [
+    {
+      "text": "Which hormone is primarily responsible for the development of male secondary sexual characteristics during puberty?",
+      "image": "",
+      "options": [
+        "Oestrogen",
+        "Testosterone",
+        "Progesterone",
+        "Insulin"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "For a javelin throw to be declared valid, the javelin must land _________.",
+      "image": "",
+      "options": [
+        "Tail first outside the sector",
+        "Tip (point) first inside the landing sector",
+        "Flat on its side",
+        "Anywhere on the field"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Disease-causing microscopic organisms such as viruses, bacteria, and fungi are generally referred to as _________.",
+      "image": "",
+      "options": [
+        "Pathogens",
+        "Hormones",
+        "Nutrients",
+        "Enzymes"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "A regulation field hockey team consists of how many players on the field per team during a match?",
+      "image": "",
+      "options": [
+        "7 players",
+        "9 players",
+        "11 players",
+        "15 players"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "A major biological sign of puberty specific to females is the monthly discharge of blood and uterine lining called _________.",
+      "image": "",
+      "options": [
+        "Ovulation",
+        "Menstruation",
+        "Perspiration",
+        "Digestion"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Sleeping Sickness, also known scientifically as Trypanosomiasis, is caused by a protozoan transmitted through the bite of a _________.",
+      "image": "",
+      "options": [
+        "Anopheles mosquito",
+        "Tsetse fly",
+        "Housefly",
+        "Bedbug"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "In javelin throw, the legal grip where the index finger and thumb grip the rear edge of the cord binding is called the _________.",
+      "image": "",
+      "options": [
+        "Finnish grip",
+        "American grip",
+        "Fork/V-grip",
+        "Overhand grip"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which hormone plays a primary role in triggering female physical changes such as breast development and the onset of menstruation?",
+      "image": "",
+      "options": [
+        "Testosterone",
+        "Oestrogen",
+        "Adrenaline",
+        "Thyroxine"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "In the game of field hockey, field players are permitted to strike the ball using only _________.",
+      "image": "",
+      "options": [
+        "Both sides of the stick",
+        "The flat side of the stick",
+        "The rounded side of the stick",
+        "Their feet and hands"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which type of pathogen is non-living outside a host cell and relies completely on living host cells to reproduce?",
+      "image": "",
+      "options": [
+        "Worm",
+        "Virus",
+        "Fungus",
+        "Protozoan"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The transitional stage of physical and psychological development when a young person becomes sexually mature and capable of reproduction is called _________.",
+      "image": "",
+      "options": [
+        "Adulthood",
+        "Puberty",
+        "Infancy",
+        "Senescence"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The curved line at the end of the runway which a thrower must not step on or cross during a javelin throw is called the _________.",
+      "image": "",
+      "options": [
+        "Foul line / Scratch arc",
+        "Service line",
+        "Center mark",
+        "Boundary post"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Measles, Poliomyelitis, Chickenpox, and Influenza are all classified as _________ diseases.",
+      "image": "",
+      "options": [
+        "Bacterial",
+        "Viral",
+        "Fungal",
+        "Helminthic"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which of the following secondary sexual changes occurs in both males and females during puberty?",
+      "image": "",
+      "options": [
+        "Development of facial beard",
+        "Growth of underarm (axillary) and pubic hair",
+        "Enlargement of the breasts",
+        "Onset of wet dreams"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which hockey skill is used to move with the ball in short, controlled taps across the field while maintaining possession?",
+      "image": "",
+      "options": [
+        "Scooping",
+        "Dribbling",
+        "Flicking",
+        "Undercutting"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Gonorrhea is a sexually transmitted infection caused by a _________.",
+      "image": "",
+      "options": [
+        "Virus",
+        "Bacterium (Neisseria gonorrhoeae)",
+        "Fungus",
+        "Protozoan"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The involuntary discharge of semen during sleep experienced by adolescent males is commonly referred to as a _________.",
+      "image": "",
+      "options": [
+        "Menstrual cycle",
+        "Wet dream (Nocturnal emission)",
+        "Muscle spasm",
+        "Viral outbreak"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "What is the fundamental difference between a disease and an infection?",
+      "image": "",
+      "options": [
+        "Infections are caused by physical injuries, while diseases are caused by exercise",
+        "An infection is the entry and multiplication of germs, while a disease is the resulting damage or illness in the body",
+        "Diseases are temporary, while infections last forever",
+        "Infections only affect plants, while diseases affect humans"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Yeast is a microscopic, single-celled organism belonging to which group of pathogens?",
+      "image": "",
+      "options": [
+        "Protozoa",
+        "Bacteria",
+        "Fungi",
+        "Viruses"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Enlargement of the shoulders and increased muscle mass are prominent physical changes experienced during puberty by _________.",
+      "image": "",
+      "options": [
+        "Females",
+        "Males",
+        "Toddlers",
+        "Elderly men"
+      ],
+      "correct": 1
+    }
+  ]
+}

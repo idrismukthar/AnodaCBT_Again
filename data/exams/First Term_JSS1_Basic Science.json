@@ -1,0 +1,226 @@
+{
+  "subject": "Basic Science",
+  "duration": 10,
+  "questions": [
+    {
+      "text": "In the MRNIGER acronym for characteristics of living things, what does 'R' stand for?",
+      "image": "",
+      "options": [
+        "Reproduction",
+        "Respiration",
+        "Running",
+        "Reaction"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which of these is the first step in the scientific method?",
+      "image": "",
+      "options": [
+        "Drawing a conclusion",
+        "Conducting an experiment",
+        "Observation or identifying a problem",
+        "Recording results"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which male reproductive organ produces sperm cells and male sex hormones?",
+      "image": "",
+      "options": [
+        "Penis",
+        "Testis",
+        "Urethra",
+        "Scrotum"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "How do most green plants differ from animals in how they obtain food?",
+      "image": "",
+      "options": [
+        "Plants move from place to place to hunt food",
+        "Plants make their own food through photosynthesis",
+        "Plants feed only on other animals",
+        "Plants do not need water or light"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Taking prescription medicine without a doctor's advice or using excess quantities is called _________.",
+      "image": "",
+      "options": [
+        "Vaccination",
+        "Drug abuse",
+        "Sanitation",
+        "Digestion"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which class of food provides the body's main and quickest source of energy?",
+      "image": "",
+      "options": [
+        "Carbohydrates",
+        "Proteins",
+        "Vitamins",
+        "Water"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "In the MRNIGER format, what does 'E' represent?",
+      "image": "",
+      "options": [
+        "Energy",
+        "Excretion",
+        "Eating",
+        "Evolution"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Where does fertilization of the egg typically take place in the female reproductive system?",
+      "image": "",
+      "options": [
+        "Vagina",
+        "Cervix",
+        "Fallopian tube (oviduct)",
+        "Vulva"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which of the following is commonly grouped as a hard or addictive drug?",
+      "image": "",
+      "options": [
+        "Paracetamol",
+        "Cocaine",
+        "Vitamin C",
+        "Oral rehydration salt"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which structure is an external part of the female reproductive system?",
+      "image": "",
+      "options": [
+        "Ovary",
+        "Uterus",
+        "Fallopian tube",
+        "Vulva"
+      ],
+      "correct": 3
+    },
+    {
+      "text": "Why do animals generally move from one place to another more noticeably than plants?",
+      "image": "",
+      "options": [
+        "To search for food, shelter, and mates",
+        "Because animals have cell walls",
+        "Because animals do not breathe",
+        "To absorb sunlight with roots"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "A testable guess or educated prediction made before an experiment in science is a _________.",
+      "image": "",
+      "options": [
+        "Hypothesis",
+        "Specimen",
+        "Habitat",
+        "Symptom"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which food nutrient is most needed for body growth and repairing worn-out tissues?",
+      "image": "",
+      "options": [
+        "Proteins",
+        "Fats and oils",
+        "Starch",
+        "Roughage"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "In the MRNIGER format, what does 'G' stand for?",
+      "image": "",
+      "options": [
+        "Growth",
+        "Germination",
+        "Gravity",
+        "Glucagon"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which of these is a harmful effect of drug abuse on a student?",
+      "image": "",
+      "options": [
+        "Better memory and focus",
+        "Mental disorder, addiction, or poor school performance",
+        "Stronger bones and teeth",
+        "Improved immunity"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which internal female organ holds and nourishes a developing baby during pregnancy?",
+      "image": "",
+      "options": [
+        "Uterus (womb)",
+        "Scrotum",
+        "Prostate gland",
+        "Vas deferens"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which of the following is a difference between plant cells and animal cells?",
+      "image": "",
+      "options": [
+        "Animal cells have a cell wall; plant cells do not",
+        "Plant cells have a cell wall and chloroplasts; animal cells do not",
+        "Animal cells carry out photosynthesis",
+        "Plant cells have no nucleus"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "In the MRNIGER acronym, what does 'I' stand for?",
+      "image": "",
+      "options": [
+        "Irritability (sensitivity)",
+        "Inhalation",
+        "Ingestion",
+        "Insulation"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which class of food helps protect the body against diseases and keeps it healthy in small amounts?",
+      "image": "",
+      "options": [
+        "Vitamins and minerals",
+        "Sugar",
+        "Cooking oil",
+        "Glucose"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which male organ transfers sperm into the female reproductive tract and also passes urine?",
+      "image": "",
+      "options": [
+        "Ovary",
+        "Penis",
+        "Uterus",
+        "Fallopian tube"
+      ],
+      "correct": 1
+    }
+  ]
+}

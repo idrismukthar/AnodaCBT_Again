@@ -538,3 +538,68 @@ dialog h2 { margin: 0 0 18px; color: var(--purple); font-size: 18px; }
   .action-row > *, .results-filter > * { width: 100%; }
   .student-rescue-card { padding: 18px 14px; }
 }
+
+:root[data-theme="dark"] body { color-scheme: dark; }
+:root[data-theme="dark"] .topbar,
+:root[data-theme="dark"] .topbar .brand-copy strong { color: #fff; }
+:root[data-theme="dark"] .topbar .nav-link:hover,
+:root[data-theme="dark"] .topbar .nav-action:hover,
+:root[data-theme="dark"] .topbar .nav-link[aria-current="page"] { color: #fff; }
+:root[data-theme="dark"] .hero { color: #fff; }
+:root[data-theme="dark"] .button-primary,
+:root[data-theme="dark"] .class-tab[aria-pressed="true"] { color: #fff; }
+:root[data-theme="dark"] .button-primary:hover,
+:root[data-theme="dark"] .results-filter .btn-pdf,
+:root[data-theme="dark"] .results-filter .btn-load { color: #fff; }
+:root[data-theme="dark"] .button-quiet { color: var(--slate); }
+:root[data-theme="dark"] .button-quiet:hover { color: var(--slate); background: var(--lilac); }
+:root[data-theme="dark"] .button-cta,
+:root[data-theme="dark"] .button-cta:hover { color: #17210a; background: #a3e635; }
+:root[data-theme="dark"] .section-title,
+:root[data-theme="dark"] .rescue-title,
+:root[data-theme="dark"] .setter-header h1,
+:root[data-theme="dark"] dialog h2 { color: var(--slate); }
+:root[data-theme="dark"] .stat-label,
+:root[data-theme="dark"] .field-label { color: var(--muted); }
+:root[data-theme="dark"] .form-message.success,
+:root[data-theme="dark"] .live-status,
+:root[data-theme="dark"] .pill.active,
+:root[data-theme="dark"] .toast.success { color: #86efac; }
+:root[data-theme="dark"] .button-danger { border-color: #694047; }
+:root[data-theme="dark"] .class-tab:not([aria-pressed="true"]) {
+  color: var(--slate);
+  background: var(--white);
+}
+:root[data-theme="dark"] .class-pill { color: #17210a; }
+:root[data-theme="dark"] .field-input,
+:root[data-theme="dark"] .results-search { color: var(--slate); }
+:root[data-theme="dark"] input::placeholder,
+:root[data-theme="dark"] textarea::placeholder { color: var(--muted); }
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] textarea { accent-color: var(--purple-mid); }
+:root[data-theme="dark"] .upload-instructions,
+:root[data-theme="dark"] .setter-setup,
+:root[data-theme="dark"] .setter-shell .setup-box,
+:root[data-theme="dark"] .setter-shell .exam-card,
+:root[data-theme="dark"] .setter-shell .q-item,
+:root[data-theme="dark"] .results-filter,
+:root[data-theme="dark"] .upload-file {
+  color: var(--slate-mid);
+  background: var(--lilac);
+}
+:root[data-theme="dark"] .table-wrap,
+:root[data-theme="dark"] .scroll-table,
+:root[data-theme="dark"] .table-wrap table,
+:root[data-theme="dark"] table { border-color: var(--border); }
+:root[data-theme="dark"] th,
+:root[data-theme="dark"] .scroll-table th { color: var(--slate-mid); background: var(--lilac); }
+:root[data-theme="dark"] tbody tr:hover { background: var(--lilac); }
+:root[data-theme="dark"] .exam-row { background: var(--lilac); }
+:root[data-theme="dark"] .exam-row:hover { background: var(--purple-light); }
+:root[data-theme="dark"] .pill.role-superadmin {
+  border-color: var(--purple-light);
+  color: #d8c8ff;
+  background: #352c40;
+}
+:root[data-theme="dark"] dialog::backdrop { background: rgba(0, 0, 0, .72); }

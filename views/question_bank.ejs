@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Question bank | TLMPS CBT</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+  <link rel="stylesheet" href="/styles/question-bank.css">
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "question-bank", subtitle: "Question bank" }) %>
+  <main class="page-shell">
+    <section class="hero">
+      <div class="hero-content">
+        <h1>Question bank</h1>
+        <p>Find an exam by session, term, class, and subject to edit questions or download a copy.</p>
+      </div>
+    </section>
+
+    <section class="card question-bank-card" aria-labelledby="paperFiltersTitle">
+      <h2 class="section-title" id="paperFiltersTitle">Find an exam</h2>
+      <p class="page-intro">Choose each filter to show matching exams. You can add, edit, or remove questions, including question images.</p>
+      <div class="question-bank-filters">
+        <label>
+          <span class="field-label">Academic session</span>
+          <select class="field-input" id="bankSession" disabled><option value="">Loading exams…</option></select>
+        </label>
+        <label>
+          <span class="field-label">Term</span>
+          <select class="field-input" id="bankTerm" disabled><option value="">Choose a session first</option></select>
+        </label>
+        <label>
+          <span class="field-label">Class</span>
+          <select class="field-input" id="bankClass" disabled><option value="">Choose a term first</option></select>
+        </label>
+        <label>
+          <span class="field-label">Subject</span>
+          <select class="field-input" id="bankSubject" disabled><option value="">Choose a class first</option></select>
+        </label>
+      </div>
+      <p id="bankMessage" class="form-message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section class="card" aria-labelledby="bankResultsTitle">
+      <div class="question-bank-results-heading">
+        <h2 class="section-title" id="bankResultsTitle">Matching exams</h2>
+        <span class="question-bank-count" id="bankResultCount"></span>
+      </div>
+      <div class="table-wrap">
+        <table class="question-bank-table">
+          <thead>
+            <tr>
+              <th>Subject</th>
+              <th>Session and term</th>
+              <th>Class</th>
+              <th>Questions</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody id="bankPaperRows">
+            <tr><td colspan="5" class="empty-state">Choose all four filters to find exams.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="questionEditorDialog" class="question-bank-dialog">
+    <form id="questionEditorForm">
+      <header class="question-bank-dialog-header">
+        <div>
+          <p class="workspace-eyebrow">Edit exam questions</p>
+          <h2 id="questionEditorTitle">Edit exam</h2>
+        </div>
+        <button class="dialog-close" type="button" data-close-dialog="questionEditorDialog" aria-label="Close">×</button>
+      </header>
+      <p class="page-intro">Changes apply to this saved exam. Turn off an active exam before editing it.</p>
+      <div id="questionEditorList" class="question-editor-list"></div>
+      <button class="button button-quiet" id="addBankQuestion" type="button">Add question</button>
+      <p id="questionEditorMessage" class="form-message" role="status" aria-live="polite"></p>
+      <div class="form-actions">
+        <button class="button button-quiet" type="button" data-close-dialog="questionEditorDialog">Cancel</button>
+        <button class="button button-primary" id="saveBankQuestions" type="submit">Save changes</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="exportDialog" class="question-bank-dialog question-bank-export-dialog">
+    <form id="exportForm">
+      <header class="question-bank-dialog-header">
+        <div>
+          <p class="workspace-eyebrow">Download exam</p>
+          <h2>Choose a format</h2>
+        </div>
+        <button class="dialog-close" type="button" data-close-dialog="exportDialog" aria-label="Close">×</button>
+      </header>
+      <label class="export-format-label" for="exportFormat">File format</label>
+      <select class="field-input" id="exportFormat">
+        <option value="json">JSON (.json)</option>
+        <option value="xlsx">Microsoft Excel (.xlsx)</option>
+        <option value="docx">Microsoft Word (.docx)</option>
+      </select>
+      <p id="exportMessage" class="form-message" role="status" aria-live="polite"></p>
+      <div class="form-actions">
+        <button class="button button-quiet" type="button" data-close-dialog="exportDialog">Cancel</button>
+        <button class="button button-primary" id="confirmExport" type="submit">Download</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="/scripts/question-bank.js" defer></script>
+</body>
+</html>

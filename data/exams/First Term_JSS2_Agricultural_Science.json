@@ -1,0 +1,226 @@
+{
+  "subject": "Agricultural Science",
+  "duration": 10,
+  "questions": [
+    {
+      "text": "Which soil type is most suitable for constructing a fish pond because of its high water-retention capacity and low seepage?",
+      "image": "",
+      "options": [
+        "Sandy soil",
+        "Clay soil",
+        "Loamy soil",
+        "Silt soil"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The branch of agriculture that deals with the production, processing, and marketing of fish and other aquatic animals is called _________.",
+      "image": "",
+      "options": [
+        "Horticulture",
+        "Fishery",
+        "Apiculture",
+        "Sericulture"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "A safety pipe or channel that drains excess rainwater out of a fish pond during heavy storms to prevent flooding is the _________.",
+      "image": "",
+      "options": [
+        "Inlet pipe",
+        "Spillway (Outlet)",
+        "Catch pit",
+        "Monk"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which of the following is a freshwater fish?",
+      "image": "",
+      "options": [
+        "Mackerel",
+        "Sardine",
+        "Tilapia",
+        "Shark"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Unauthorized harvesting or stealing of fish from ponds, especially at night, is known as _________.",
+      "image": "",
+      "options": [
+        "Poaching (Theft)",
+        "Predation",
+        "Asphyxiation",
+        "Glut"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which farm storage structure is tall, cylindrical, and primarily used for storing bulk grains safely under airtight or dry conditions?",
+      "image": "",
+      "options": [
+        "Barn",
+        "Crib",
+        "Silo",
+        "Hutch"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which internal gas-filled organ helps a fish control its buoyancy so it can maintain depth without sinking?",
+      "image": "",
+      "options": [
+        "Gills",
+        "Swim bladder",
+        "Caudal fin",
+        "Kidney"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The introduction of healthy, disease-free fingerlings or fries into a fish pond at recommended densities is called _________.",
+      "image": "",
+      "options": [
+        "Stocking",
+        "Stumping",
+        "Inoculation",
+        "Harvesting"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "What is the primary reason why rabbit hutches and chicken coops are constructed with long legs raised off the ground?",
+      "image": "",
+      "options": [
+        "To make them look taller and more attractive",
+        "To prevent dampness and protect animals from ground predators and parasites",
+        "To make it easier to paint them",
+        "To save roofing materials"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which fish preservation method involves drying and curing fish over a naked fire or controlled smoke oven?",
+      "image": "",
+      "options": [
+        "Freezing",
+        "Smoking",
+        "Canning",
+        "Salting"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "A sudden drop in dissolved oxygen in a fish pond causing fish to suffocate and die en masse is called _________.",
+      "image": "",
+      "options": [
+        "Osmoregulation",
+        "Asphyxiation (Die-offs)",
+        "Eutrophication",
+        "Liming"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The cultivation, study, and production of fish, shrimps, prawns, and oysters under controlled conditions is called _________.",
+      "image": "",
+      "options": [
+        "Aquaculture",
+        "Monoculture",
+        "Silviculture",
+        "Horticulture"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Cartilaginous fish such as sharks and rays have an internal skeleton made of _________.",
+      "image": "",
+      "options": [
+        "True bone",
+        "Cartilage",
+        "Calcium phosphate",
+        "Chitin"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The application of agricultural lime (calcium carbonate) to a fish pond bottom is done primarily to _________.",
+      "image": "",
+      "options": [
+        "Increase water turbidity",
+        "Neutralize acidity and kill harmful pathogens",
+        "Poison unwanted fish",
+        "Feed the adult fish directly"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which of the following is classified as a production farm structure?",
+      "image": "",
+      "options": [
+        "Grain silo",
+        "Rabbit hutch / Chicken coop",
+        "Fertilizer barn",
+        "Agro-chemical warehouse"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which fish product is extracted from fish livers and is rich in Vitamins A and D for dietary supplements?",
+      "image": "",
+      "options": [
+        "Fish meal",
+        "Cod liver oil",
+        "Fish glue",
+        "Fish leather"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The rear fin responsible for driving a fish forward and helping it maintain balance during movement is the _________.",
+      "image": "",
+      "options": [
+        "Pectoral fin",
+        "Pelvic fin",
+        "Caudal fin",
+        "Dorsal fin"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "A depression or concrete pit constructed near the drainage outlet where fish congregate when the pond is being drained for harvesting is the _________.",
+      "image": "",
+      "options": [
+        "Catch pit (Harvesting basin)",
+        "Hatchery",
+        "Reservoir",
+        "Core trench"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Applying dry salt or soaking fish in a concentrated salt solution to draw out water through osmosis is called _________.",
+      "image": "",
+      "options": [
+        "Freezing",
+        "Sun drying",
+        "Salting",
+        "Smoking"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "An artificial barrier built across a river or stream to store water for irrigation, livestock, and fish production is a _________.",
+      "image": "",
+      "options": [
+        "Barn",
+        "Dam",
+        "Silo",
+        "Coop"
+      ],
+      "correct": 1
+    }
+  ]
+}

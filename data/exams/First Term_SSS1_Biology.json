@@ -1,0 +1,336 @@
+{
+  "subject": "Biology",
+  "duration": 10,
+  "questions": [
+    {
+      "text": "Who introduced the binomial system of nomenclature for naming living organisms?",
+      "image": "",
+      "options": [
+        "Robert Whittaker",
+        "Carolus Linnaeus",
+        "Charles Darwin",
+        "Gregor Mendel"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which organelle in green plants is the main site of photosynthesis?",
+      "image": "",
+      "options": [
+        "Mitochondrion",
+        "Ribosome",
+        "Chloroplast",
+        "Vacuole"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "The word 'Biology' is coined from two Greek words, 'bios' and 'logos', which respectively mean _________.",
+      "image": "",
+      "options": [
+        "Plants and animals",
+        "Cells and tissues",
+        "Life and study",
+        "Nature and science"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "The movement of water molecules from a region of higher water potential to a region of lower water potential across a semi-permeable membrane is called _________.",
+      "image": "",
+      "options": [
+        "Diffusion",
+        "Active transport",
+        "Osmosis",
+        "Plasmolysis"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which of the following crops is classified primarily as a tuber crop?",
+      "image": "",
+      "options": [
+        "Maize",
+        "Yam",
+        "Cocoa",
+        "Groundnut"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which class of food is primarily responsible for growth and the repair of worn-out body tissues?",
+      "image": "",
+      "options": [
+        "Carbohydrates",
+        "Proteins",
+        "Lipids",
+        "Vitamins"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "In the five-kingdom classification proposed by Robert Whittaker, bacteria and blue-green algae belong to Kingdom _________.",
+      "image": "",
+      "options": [
+        "Protista",
+        "Fungi",
+        "Monera",
+        "Plantae"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which branch of biology deals specifically with the study of insects?",
+      "image": "",
+      "options": [
+        "Ornithology",
+        "Entomology",
+        "Mycology",
+        "Ichthyology"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which gas is released as a by-product during the light-dependent stage of photosynthesis?",
+      "image": "",
+      "options": [
+        "Carbon(IV) oxide",
+        "Nitrogen",
+        "Oxygen",
+        "Hydrogen"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Animals with mammary glands, hair or fur on their skin, and warm-blooded bodies belong to Class _________.",
+      "image": "",
+      "options": [
+        "Reptilia",
+        "Amphibia",
+        "Aves",
+        "Mammalia"
+      ],
+      "correct": 3
+    },
+    {
+      "text": "In agricultural classification, crops such as cocoa, rubber, and cotton grown mainly for export and revenue are called _________.",
+      "image": "",
+      "options": [
+        "Forage crops",
+        "Cash crops",
+        "Cover crops",
+        "Cereal crops"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which transport process across the cell membrane requires energy in the form of ATP to move substances against a concentration gradient?",
+      "image": "",
+      "options": [
+        "Osmosis",
+        "Simple diffusion",
+        "Active transport",
+        "Facilitated diffusion"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "In the scientific name *Homo sapiens*, what does the first word *Homo* represent?",
+      "image": "",
+      "options": [
+        "Species name",
+        "Family name",
+        "Generic (genus) name",
+        "Phylum name"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Deficiency of Vitamin C in the human diet leads to a disease known as _________.",
+      "image": "",
+      "options": [
+        "Rickets",
+        "Scurvy",
+        "Beriberi",
+        "Kwashiorkor"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which of the following is an example of an oil crop?",
+      "image": "",
+      "options": [
+        "Oil palm",
+        "Cassava",
+        "Sorghum",
+        "Okra"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Organisms in Kingdom Fungi differ from plants mainly because fungi _________.",
+      "image": "",
+      "options": [
+        "Are multicellular",
+        "Lack chlorophyll and cannot photosynthesize",
+        "Have cell walls",
+        "Reproduce using spores"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "What is the correct hierarchical order of taxonomic classification from highest to lowest?",
+      "image": "",
+      "options": [
+        "Kingdom → Phylum → Class → Order → Family → Genus → Species",
+        "Kingdom → Class → Phylum → Order → Family → Species → Genus",
+        "Phylum → Kingdom → Order → Class → Family → Genus → Species",
+        "Kingdom → Phylum → Order → Class → Genus → Family → Species"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which of these organisms belongs to Phylum Arthropoda?",
+      "image": "",
+      "options": [
+        "Earthworm",
+        "Snail",
+        "Grasshopper",
+        "Tapeworm"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "What is the green pigment in leaves that traps sunlight energy for photosynthesis?",
+      "image": "",
+      "options": [
+        "Haemoglobin",
+        "Chlorophyll",
+        "Carotene",
+        "Xanthophyll"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "When a red blood cell is placed in a hypotonic solution (distilled water), water enters the cell until it bursts. This process is known as _________.",
+      "image": "",
+      "options": [
+        "Crenation",
+        "Haemolysis",
+        "Plasmolysis",
+        "Turgidity"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Cocoyam is an example of a modified underground stem classified agriculturally as a _________.",
+      "image": "",
+      "options": [
+        "Corm",
+        "Bulb",
+        "Cereal",
+        "Legume"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Which class of food yields the highest amount of energy per gram when oxidized in the body?",
+      "image": "",
+      "options": [
+        "Carbohydrates",
+        "Proteins",
+        "Fats and oils (Lipids)",
+        "Mineral salts"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "The branch of biology that studies the internal structure of organisms through dissection is _________.",
+      "image": "",
+      "options": [
+        "Ecology",
+        "Anatomy",
+        "Genetics",
+        "Physiology"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Cold-blooded vertebrates with dry, scaly skin that lay eggs on land belong to Class _________.",
+      "image": "",
+      "options": [
+        "Pisces",
+        "Amphibia",
+        "Reptilia",
+        "Mammalia"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Which of the following is NOT an essential condition required for photosynthesis to take place?",
+      "image": "",
+      "options": [
+        "Sunlight",
+        "Chlorophyll",
+        "Carbon(IV) oxide",
+        "Oxygen"
+      ],
+      "correct": 3
+    },
+    {
+      "text": "Perfume sprayed in one corner of a classroom soon spreads throughout the entire room due to _________.",
+      "image": "",
+      "options": [
+        "Osmosis",
+        "Diffusion",
+        "Active transport",
+        "Transpiration"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Crops such as cowpea, groundnut, and soya bean that enrich the soil with nitrogen belong to _________.",
+      "image": "",
+      "options": [
+        "Cereals",
+        "Legumes (Pulses)",
+        "Spices",
+        "Beverage crops"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "In the early two-kingdom classification system, all living organisms were grouped solely into _________.",
+      "image": "",
+      "options": [
+        "Monera and Protista",
+        "Plantae and Animalia",
+        "Fungi and Plantae",
+        "Vertebrates and Invertebrates"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Which food test reagent turns brick-red when heated with a reducing sugar such as glucose?",
+      "image": "",
+      "options": [
+        "Iodine solution",
+        "Millon's reagent",
+        "Benedict's (or Fehling's) solution",
+        "Sudan III stain"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Woody plants smaller than trees that have multiple stems branching near the ground are classified as _________.",
+      "image": "",
+      "options": [
+        "Herbs",
+        "Shrubs",
+        "Creepers",
+        "Climbers"
+      ],
+      "correct": 1
+    }
+  ]
+}

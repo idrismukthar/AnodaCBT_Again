@@ -1,0 +1,226 @@
+{
+  "subject": "Mathematics",
+  "duration": 20,
+  "questions": [
+    {
+      "text": "Solve by factorisation: $x^2 - 5x + 6 = 0$.",
+      "image": "",
+      "options": [
+        "$x = -2$ or $-3$",
+        "$x = 2$ or $3$",
+        "$x = -1$ or $6$",
+        "$x = 1$ or $-6$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Convert $14_{10}$ to base two.",
+      "image": "",
+      "options": [
+        "$1100_2$",
+        "$1110_2$",
+        "$1011_2$",
+        "$1101_2$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Evaluate $15 + 11 \\pmod{6}$.",
+      "image": "",
+      "options": [
+        "$2$",
+        "$4$",
+        "$5$",
+        "$0$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "If $y$ varies directly as the square of $x$, and $y = 36$ when $x = 3$, find $y$ when $x = 5$.",
+      "image": "",
+      "options": [
+        "$60$",
+        "$75$",
+        "$100$",
+        "$144$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Evaluate $27^{\\frac{2}{3}} \\times 8^{-\\frac{1}{3}}$.",
+      "image": "",
+      "options": [
+        "$\\frac{9}{2}$",
+        "$\\frac{3}{2}$",
+        "$18$",
+        "$\\frac{9}{4}$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Convert $23_8$ to base ten.",
+      "image": "",
+      "options": [
+        "$17_{10}$",
+        "$19_{10}$",
+        "$21_{10}$",
+        "$26_{10}$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Make $t$ the subject of the formula: $s = ut + \\frac{1}{2}at^2$ when $u = 0$.",
+      "image": "",
+      "options": [
+        "$t = \\sqrt{\\frac{2s}{a}}$",
+        "$t = \\frac{2s}{a}$",
+        "$t = \\sqrt{\\frac{s}{2a}}$",
+        "$t = \\frac{s}{2a}$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Simplify $3 - 8 \\pmod{5}$.",
+      "image": "",
+      "options": [
+        "$0$",
+        "$2$",
+        "$3$",
+        "$4$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Convert the bicimal $10.1_2$ to base ten.",
+      "image": "",
+      "options": [
+        "$2.2$",
+        "$2.5$",
+        "$3.5$",
+        "$2.1$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "The U-shaped curve obtained when plotting the graph of a quadratic function is called a _________.",
+      "image": "",
+      "options": [
+        "Parabola",
+        "Hyperbola",
+        "Asymptote",
+        "Polygon"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Solve the indicial equation: $3^{2x - 1} = 27$.",
+      "image": "",
+      "options": [
+        "$x = 1$",
+        "$x = 2$",
+        "$x = 3$",
+        "$x = 4$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Add $23_6 + 14_6$.",
+      "image": "",
+      "options": [
+        "$37_6$",
+        "$41_6$",
+        "$43_6$",
+        "$31_6$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "If $t$ varies inversely as $s$, and $t = 8$ when $s = 3$, find $s$ when $t = 12$.",
+      "image": "",
+      "options": [
+        "$2$",
+        "$4$",
+        "$6$",
+        "$32$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Calculate $4 \\otimes 5 \\pmod{7}$.",
+      "image": "",
+      "options": [
+        "$2$",
+        "$4$",
+        "$6$",
+        "$1$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Find the roots of the quadratic equation $2x^2 + 5x - 3 = 0$.",
+      "image": "",
+      "options": [
+        "$x = \\frac{1}{2}$ or $-3$",
+        "$x = -\\frac{1}{2}$ or $3$",
+        "$x = \\frac{3}{2}$ or $-1$",
+        "$x = -\\frac{3}{2}$ or $1$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Subtract: $21_3 - 12_3$.",
+      "image": "",
+      "options": [
+        "$2_3$",
+        "$9_3$",
+        "$11_3$",
+        "$12_3$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Simplify $\\frac{2x^3 \\times 6x^4}{3x^2}$.",
+      "image": "",
+      "options": [
+        "$4x^5$",
+        "$4x^{10}$",
+        "$9x^5$",
+        "$4x^6$"
+      ],
+      "correct": 0
+    },
+    {
+      "text": "Make $x$ the subject of the formula: $y = \\frac{3x - 2}{5}$.",
+      "image": "",
+      "options": [
+        "$x = \\frac{5y - 2}{3}$",
+        "$x = \\frac{5y + 2}{3}$",
+        "$x = \\frac{3y + 2}{5}$",
+        "$x = 5y + 2$"
+      ],
+      "correct": 1
+    },
+    {
+      "text": "Find the least positive value of $x$ such that $3x + 2 \\equiv 1 \\pmod{5}$.",
+      "image": "",
+      "options": [
+        "$1$",
+        "$2$",
+        "$3$",
+        "$4$"
+      ],
+      "correct": 2
+    },
+    {
+      "text": "Solve for $y$: $4^y = \\frac{1}{32}$.",
+      "image": "",
+      "options": [
+        "$y = -\\frac{5}{2}$",
+        "$y = -\\frac{2}{5}$",
+        "$y = \\frac{5}{2}$",
+        "$y = -3$"
+      ],
+      "correct": 0
+    }
+  ]
+}

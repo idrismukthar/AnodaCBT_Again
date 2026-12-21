@@ -41,6 +41,8 @@
       </div>
     </header>
 
+    <p id="newSetterMessage" class="form-message" role="status" aria-live="polite"></p>
+
     <div class="method-tabs" role="tablist" aria-label="Question setting method">
       <button class="method-card active" type="button" role="tab" aria-selected="true" data-method="manual">
         <span class="method-icon">Aa</span><span><strong>Type manually</strong><small>Add questions one by one</small></span>
@@ -166,7 +168,6 @@
           <% }) %>
         </div>
 
-        <p id="newSetterMessage" class="form-message" role="status" aria-live="polite"></p>
         <div class="entry-actions">
           <button id="cancelEditButton" class="button button-quiet hidden" type="button">Cancel edit</button>
           <button id="addQuestionButton" class="button button-primary" type="button">Add question</button>

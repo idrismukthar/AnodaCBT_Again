@@ -743,7 +743,9 @@
       state.revisionNo = result.draft.revision_no;
       state.activeMethod = result.snapshot.settingMethod || "manual";
       state.questions = Array.isArray(result.snapshot.questions) ? result.snapshot.questions : [];
-      state.configuration = result.snapshot.configuration || null;
+      state.configuration = result.snapshot.configuration?.questionsPerStudent
+        ? result.snapshot.configuration
+        : null;
       elements.publishButton.disabled = !state.configuration;
       const metadata = result.snapshot.metadata || {};
       document.getElementById("examAcademicSession").value =
