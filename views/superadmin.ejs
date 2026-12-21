@@ -22,7 +22,7 @@
         <div class="rescue-heading">
           <div>
             <h2 class="rescue-title" id="studentRescueTitle">Student Rescue</h2>
-            <p class="helper">Students who have submitted exams</p>
+            <p class="helper">Students who submitted within the last 24 hours</p>
           </div>
           <span class="pill" id="submittedStudentCount" aria-live="polite">Loading…</span>
         </div>
@@ -38,7 +38,7 @@
     <section class="stats-grid" aria-label="Examination summary">
       <div class="stat">
         <span class="stat-label">Examination Papers</span>
-        <strong class="stat-value"><%= files.length %></strong>
+        <strong class="stat-value"><%= papers.length %></strong>
       </div>
       <div class="stat">
         <span class="stat-label">Active Papers</span>
@@ -52,59 +52,63 @@
 
     <section class="card">
       <h2 class="section-title">Live Exam Management</h2>
+      <p class="field-label">Choose a class</p>
+      <div class="class-tabs" role="group" aria-label="Filter examination papers by class">
+        <% ["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"].forEach((className, index) => { %>
+          <button type="button" class="class-tab" data-class="<%= className %>"
+            aria-pressed="<%= index === 0 ? "true" : "false" %>">
+            <%= className.replace(/([A-Z]+)([0-9])/, "$1 $2") %>
+          </button>
+        <% }) %>
+      </div>
+      <p class="field-label">Filter papers</p>
       <div class="filter-row">
         <select id="sessionFilter" class="field-input" aria-label="Filter papers by academic session">
-          <option value="all">All academic sessions</option>
-          <% academicSessions.slice().reverse().forEach(session => { %>
+          <option value="all">All sessions</option>
+          <% academicSessions.forEach(session => { %>
             <option value="<%= session %>" <%= session === currentAcademicSession ? "selected" : "" %>><%= session %></option>
           <% }) %>
         </select>
         <select id="termFilter" class="field-input" aria-label="Filter papers by term">
           <option value="all">All terms</option>
-          <option value="First Term">First term</option>
-          <option value="Second Term">Second term</option>
-          <option value="Third Term">Third term</option>
+          <option value="first">First term</option>
+          <option value="second">Second term</option>
+          <option value="third">Third term</option>
         </select>
         <input id="examSearch" class="field-input" type="search" placeholder="Search subject or class">
-      </div>
-      <div id="examClassTabs" class="class-tabs" role="group" aria-label="Choose a class">
-        <% ["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"].forEach((className, index) => { %>
-          <button type="button" class="button button-small" data-class="<%= className %>" aria-pressed="<%= index === 0 ? "true" : "false" %>"><%= className %></button>
-        <% }) %>
       </div>
       <p id="termMessage" class="helper" aria-live="polite"></p>
 
       <div id="examList" class="exam-list">
-        <% if (!files.length) { %>
-          <div class="empty-state">No examination files were found in the exam folder.</div>
-        <% } %>
-        <% files.forEach(paper => {
+        <% papers.forEach(paper => {
+          const fileTerm = paper.term.split("_")[0].toLowerCase();
+          const className = paper.class;
+          const subjectDisplay = paper.subject;
+          const cleanName = `${paper.academic_session} ${paper.term} ${className} ${subjectDisplay}`;
           const isActive = activeExams.some(exam =>
-            exam.subject.toLowerCase() === paper.subject.toLowerCase() &&
-            exam.class.toLowerCase() === paper.className.toLowerCase() &&
-            exam.paper_file === paper.fileName &&
+            exam.paper_id === paper.paper_id &&
             exam.is_active === 1
           );
         %>
-          <article class="exam-row exam-item" data-session="<%= paper.academicSession %>" data-term="<%= paper.term %>"
-            data-class="<%= paper.className %>" data-name="<%= `${paper.subject} ${paper.className}`.toLowerCase() %>">
+          <article class="exam-row exam-item" data-class="<%= className %>" data-session="<%= paper.academic_session %>"
+            data-term="<%= fileTerm %>" data-name="<%= cleanName.toLowerCase() %>">
             <div class="exam-meta">
-              <span class="pill class-pill"><%= paper.className %></span>
+              <span class="pill class-pill"><%= className %></span>
               <span>
-                <span class="exam-name"><%= paper.subject %></span>
-                <small class="exam-file"><%= paper.academicSession %> · <%= paper.term %> · <%= paper.fileName %></small>
+                <span class="exam-name"><%= subjectDisplay %> · <%= paper.term.replace("_", " ") %> · <%= paper.academic_session %></span>
+                <small class="exam-file"><%= paper.source_filename %> · <%= paper.duration_minutes %> minutes</small>
               </span>
             </div>
-            <label class="switch" title="Toggle <%= paper.subject %> for <%= paper.className %>">
+            <label class="switch" title="Toggle <%= subjectDisplay %> for <%= className %>">
               <input class="exam-toggle" type="checkbox" <%= isActive ? "checked" : "" %>
-                data-subject="<%= paper.subject %>" data-class="<%= paper.className %>"
-                data-file="<%= paper.fileName %>"
-                aria-label="Activate <%= paper.subject %> for <%= paper.className %>">
+                data-subject="<%= subjectDisplay %>" data-class="<%= className %>" data-paper-id="<%= paper.paper_id %>"
+                aria-label="Activate <%= subjectDisplay %> for <%= className %>">
               <span class="switch-track"></span>
             </label>
           </article>
         <% }) %>
       </div>
+      <div id="filteredEmpty" class="empty-state" hidden>No examination papers match these filters.</div>
       <p id="examMessage" class="toast" role="status" aria-live="polite"></p>
     </section>
 
@@ -115,7 +119,18 @@
     const termFilter = document.getElementById("termFilter");
     const examSearch = document.getElementById("examSearch");
     const examMessage = document.getElementById("examMessage");
-    let selectedClass = "JSS1";
+    const filteredEmpty = document.getElementById("filteredEmpty");
+    const classTabs = document.querySelectorAll(".class-tab");
+    let selectedClass = localStorage.getItem("anoda-admin-selected-class") || "JSS1";
+
+    const savedSession = localStorage.getItem("anoda-admin-session-filter");
+    if (savedSession && [...sessionFilter.options].some((option) => option.value === savedSession)) {
+      sessionFilter.value = savedSession;
+    }
+    const savedTerm = localStorage.getItem("anoda-admin-term-filter");
+    if (savedTerm && [...termFilter.options].some((option) => option.value === savedTerm)) {
+      termFilter.value = savedTerm;
+    }
 
     function filterExams() {
       const session = sessionFilter.value;
@@ -130,22 +145,35 @@
         item.hidden = !show;
         if (show) visible++;
       });
+      filteredEmpty.hidden = visible > 0;
       document.getElementById("termMessage").textContent =
-        `Showing ${visible} paper${visible === 1 ? "" : "s"} for ${selectedClass}, ${session === "all" ? "all sessions" : session}, ${term === "all" ? "all terms" : term}.`;
+        `Showing ${visible} paper${visible === 1 ? "" : "s"} for ${selectedClass}, ${session === "all" ? "all sessions" : session}, ${term === "all" ? "all terms" : `${term} term`}.`;
     }
 
-    sessionFilter.addEventListener("change", filterExams);
-    termFilter.addEventListener("change", filterExams);
-    examSearch.addEventListener("input", filterExams);
-    document.getElementById("examClassTabs").addEventListener("click", (event) => {
-      const button = event.target.closest("button[data-class]");
-      if (!button) return;
-      selectedClass = button.dataset.class;
-      document.querySelectorAll("#examClassTabs [data-class]").forEach((tab) => {
-        tab.setAttribute("aria-pressed", String(tab === button));
+    classTabs.forEach((tab) => {
+      tab.addEventListener("click", () => {
+        selectedClass = tab.dataset.class;
+        localStorage.setItem("anoda-admin-selected-class", selectedClass);
+        classTabs.forEach((classTab) => {
+          classTab.setAttribute("aria-pressed", String(classTab === tab));
+        });
+        filterExams();
       });
+    });
+
+    classTabs.forEach((tab) => {
+      tab.setAttribute("aria-pressed", String(tab.dataset.class === selectedClass));
+    });
+    sessionFilter.addEventListener("change", () => {
+      localStorage.setItem("anoda-admin-session-filter", sessionFilter.value);
       filterExams();
     });
+    termFilter.addEventListener("change", () => {
+      localStorage.setItem("anoda-admin-term-filter", termFilter.value);
+      filterExams();
+    });
+    examSearch.addEventListener("input", filterExams);
+    filterExams();
 
     document.querySelectorAll(".exam-toggle").forEach((toggle) => {
       toggle.addEventListener("change", async () => {
@@ -160,11 +188,20 @@
             body: JSON.stringify({
               subject: toggle.dataset.subject,
               studentClass: toggle.dataset.class,
-              fileName: toggle.dataset.file,
+              paperId: toggle.dataset.paperId,
               action: toggle.checked ? "activate" : "deactivate"
             })
           });
           if (!response.ok) throw new Error("The server did not update this examination. Refresh the page and try again.");
+          if (toggle.checked) {
+            document.querySelectorAll(".exam-toggle").forEach((otherToggle) => {
+              if (otherToggle !== toggle &&
+                  otherToggle.dataset.subject.toLowerCase() === toggle.dataset.subject.toLowerCase() &&
+                  otherToggle.dataset.class.toLowerCase() === toggle.dataset.class.toLowerCase()) {
+                otherToggle.checked = false;
+              }
+            });
+          }
           examMessage.className = "toast success";
           examMessage.textContent = "Examination status updated.";
         } catch (error) {
@@ -176,8 +213,6 @@
         }
       });
     });
-
-    filterExams();
 
     const studentResults = document.getElementById("submittedStudentList");
     const studentMessage = document.getElementById("studentMessage");
@@ -198,8 +233,8 @@
           const empty = document.createElement("p");
           empty.className = "empty-state";
           empty.textContent = submittedStudents.length
-            ? "No submitted students match this filter."
-            : "No students have submitted an examination yet.";
+            ? "No recent submissions match this filter."
+            : "No submitted students are within the 24-hour rescue window.";
           studentResults.appendChild(empty);
           return;
         }
@@ -271,6 +306,7 @@
 
     submittedStudentSearch.addEventListener("input", renderSubmittedStudents);
     loadSubmittedStudents();
+    setInterval(loadSubmittedStudents, 60000);
 
     async function clearSubmission(admissionNo, subject, studentClass) {
       if (!confirm(`Clear the saved ${subject} result for ${admissionNo} (${studentClass})? The student will be able to sit the active paper again.`)) return;

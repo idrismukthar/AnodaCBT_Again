@@ -29,6 +29,7 @@
     </div>
     <div class="exam-banner-actions">
       <div id="timer" class="exam-timer" aria-label="Time remaining">00:00</div>
+      <div id="answerSaveStatus" class="exam-save-status" role="status" aria-live="polite">Saved</div>
       <button id="navigatorToggle" class="exam-icon-button" type="button" aria-controls="examSidebar" aria-expanded="false">Questions</button>
       <button id="calculatorToggle" class="exam-icon-button" type="button" aria-controls="calculator" aria-expanded="false">Calculator</button>
     </div>
@@ -80,32 +81,57 @@
     </div>
   </main>
 
-  <section id="calculator" class="calculator" aria-label="Calculator" aria-hidden="true">
-    <div class="calculator-heading">
-      <strong>Calculator</strong>
-      <button type="button" id="calculatorClose" aria-label="Close calculator">Close</button>
-    </div>
-    <input type="text" id="calc-screen" readonly inputmode="decimal" aria-label="Calculator display">
-    <div class="calc-grid">
-      <button type="button" data-calc="clear" class="calc-clear">C</button>
-      <button type="button" data-calc="/">÷</button>
-      <button type="button" data-calc="*">×</button>
-      <button type="button" data-calc="7">7</button>
-      <button type="button" data-calc="8">8</button>
-      <button type="button" data-calc="9">9</button>
-      <button type="button" data-calc="-">−</button>
-      <button type="button" data-calc="4">4</button>
-      <button type="button" data-calc="5">5</button>
-      <button type="button" data-calc="6">6</button>
-      <button type="button" data-calc="+">+</button>
-      <button type="button" data-calc="1">1</button>
-      <button type="button" data-calc="2">2</button>
-      <button type="button" data-calc="3">3</button>
-      <button type="button" data-calc="solve" class="calc-equals">=</button>
-      <button type="button" data-calc="0" class="calc-zero">0</button>
-      <button type="button" data-calc=".">.</button>
-    </div>
-  </section>
+  <div id="calculator" class="calculator-backdrop" aria-hidden="true">
+    <section class="calculator" role="dialog" aria-modal="true" aria-labelledby="calculatorTitle">
+      <div class="calculator-heading">
+        <div>
+          <strong id="calculatorTitle">Scientific calculator</strong>
+          <span>Type an expression or use the keypad</span>
+        </div>
+        <button type="button" id="calculatorClose" aria-label="Close calculator">Close</button>
+      </div>
+      <label class="calculator-label" for="calc-screen">Expression</label>
+      <input type="text" id="calc-screen" inputmode="text" autocomplete="off" spellcheck="false" maxlength="256"
+             aria-label="Type a mathematical expression" placeholder="e.g. sin(30) + sqrt(16)">
+      <div class="calculator-result"><span>Result</span><output id="calc-result" aria-live="polite"></output></div>
+      <div class="calculator-options">
+        <button type="button" id="angleModeToggle" aria-pressed="true">Angle: Degrees</button>
+      </div>
+      <div class="calc-grid" aria-label="Scientific calculator keypad">
+        <button type="button" data-calc="clear" class="calc-clear">AC</button>
+        <button type="button" data-calc="backspace" aria-label="Delete last character">⌫</button>
+        <button type="button" data-calc="(">(</button>
+        <button type="button" data-calc=")">)</button>
+        <button type="button" data-calc="sin(">sin</button>
+        <button type="button" data-calc="cos(">cos</button>
+        <button type="button" data-calc="tan(">tan</button>
+        <button type="button" data-calc="sqrt(">√</button>
+        <button type="button" data-calc="^">xʸ</button>
+        <button type="button" data-calc="pi">π</button>
+        <button type="button" data-calc="ln(">ln</button>
+        <button type="button" data-calc="log(">log</button>
+        <button type="button" data-calc="7">7</button>
+        <button type="button" data-calc="8">8</button>
+        <button type="button" data-calc="9">9</button>
+        <button type="button" data-calc="/">÷</button>
+        <button type="button" data-calc="!">x!</button>
+        <button type="button" data-calc="4">4</button>
+        <button type="button" data-calc="5">5</button>
+        <button type="button" data-calc="6">6</button>
+        <button type="button" data-calc="*">×</button>
+        <button type="button" data-calc="%">%</button>
+        <button type="button" data-calc="1">1</button>
+        <button type="button" data-calc="2">2</button>
+        <button type="button" data-calc="3">3</button>
+        <button type="button" data-calc="-">−</button>
+        <button type="button" data-calc="ans">Ans</button>
+        <button type="button" data-calc="0">0</button>
+        <button type="button" data-calc=".">.</button>
+        <button type="button" data-calc="+">+</button>
+        <button type="button" data-calc="evaluate" class="calc-equals">Calculate</button>
+      </div>
+    </section>
+  </div>
 
   <div id="reviewModal" class="exam-modal" role="dialog" aria-modal="true" aria-labelledby="reviewTitle" aria-hidden="true">
     <div class="exam-modal-card">
@@ -136,6 +162,7 @@
     updatedAt: progressUpdatedAt
   }).replace(/</g, "\\u003c").replace(/>/g, "\\u003e") %></div>
 
+  <script src="/vendor/mathjs/math.js"></script>
   <script>
     const examData = JSON.parse(document.getElementById("exam-data-bucket").textContent);
     const serverProgress = JSON.parse(document.getElementById("progress-data-bucket").textContent);
@@ -283,6 +310,9 @@
         flags: Object.keys(flags).filter(index => flags[index]).map(Number),
         currentIndex
       };
+      const status = document.getElementById("answerSaveStatus");
+      status.textContent = "Saving...";
+      status.className = "exam-save-status pending";
       answerSavePromise = (answerSavePromise || Promise.resolve())
         .catch(() => null)
         .then(() => fetch("/api/save-answers", {
@@ -290,8 +320,28 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(progress)
         }))
-        .then(response => response.json())
-        .catch(() => null);
+        .then(async response => {
+          const result = await response.json();
+          const status = document.getElementById("answerSaveStatus");
+          if (!response.ok || !result.success) {
+            status.textContent = "Retry needed";
+            status.className = "exam-save-status failed";
+          } else {
+            status.textContent = "Saved";
+            status.className = "exam-save-status";
+          }
+          if (["EXAM_EXPIRED", "ALREADY_SUBMITTED"].includes(result.code)) {
+            setTimeout(() => processFinalScore({ automatic: true }), 0);
+          }
+          return result;
+        })
+        .catch(error => {
+          console.error("Answer synchronization failed:", error);
+          const status = document.getElementById("answerSaveStatus");
+          status.textContent = "Retry needed";
+          status.className = "exam-save-status failed";
+          return null;
+        });
     }
 
     function updateNavigator() {
@@ -421,6 +471,8 @@
       calculator.setAttribute("aria-hidden", String(!visible));
       calculator.classList.toggle("open", visible);
       document.getElementById("calculatorToggle").setAttribute("aria-expanded", String(visible));
+      if (visible) document.getElementById("calc-screen").focus();
+      else document.getElementById("calculatorToggle").focus();
     }
 
     document.getElementById("prevBtn").addEventListener("click", prevQ);
@@ -439,17 +491,114 @@
       toggleCalculator(document.getElementById("calculator").getAttribute("aria-hidden") === "true")
     );
     document.getElementById("calculatorClose").addEventListener("click", () => toggleCalculator(false));
+    document.getElementById("calculator").addEventListener("click", event => {
+      if (event.target === event.currentTarget) toggleCalculator(false);
+    });
+
+    let calculatorAngleMode = "degrees";
+    let calculatorAnswer = 0;
+    const calculatorInput = document.getElementById("calc-screen");
+    const calculatorResult = document.getElementById("calc-result");
+    const allowedCalculatorFunctions = new Set([
+      "sin", "cos", "tan", "asin", "acos", "atan", "sqrt", "cbrt", "abs",
+      "ln", "log", "log10", "log2", "exp", "factorial", "floor", "ceil",
+      "round", "min", "max", "pow", "mod"
+    ]);
+    const allowedCalculatorSymbols = new Set([
+      ...allowedCalculatorFunctions, "pi", "e", "tau", "phi", "ans"
+    ]);
+
+    function insertCalculatorText(value) {
+      const start = calculatorInput.selectionStart ?? calculatorInput.value.length;
+      const end = calculatorInput.selectionEnd ?? start;
+      calculatorInput.setRangeText(value, start, end, "end");
+      calculatorInput.focus();
+    }
+
+    function evaluateCalculator() {
+      const expression = calculatorInput.value.trim();
+      if (!expression) {
+        calculatorResult.textContent = "";
+        return;
+      }
+
+      try {
+        const parsed = window.math.parse(expression);
+        let invalidNode = false;
+        parsed.traverse(node => {
+          if (!["ConstantNode", "SymbolNode", "ParenthesisNode", "OperatorNode", "FunctionNode"].includes(node.type)) {
+            invalidNode = true;
+          }
+          if (node.type === "SymbolNode" && !allowedCalculatorSymbols.has(node.name)) {
+            invalidNode = true;
+          }
+        });
+        if (invalidNode) throw new Error("Use numbers, operators, constants, and scientific functions only.");
+
+        const trigValue = (fn, value) => fn(
+          calculatorAngleMode === "degrees" && typeof value === "number"
+            ? window.math.unit(value, "deg")
+            : value
+        );
+        const angleResult = fn => value => calculatorAngleMode === "degrees"
+          ? window.math.unit(fn(value), "rad").toNumber("deg")
+          : fn(value);
+        const scope = {
+          ans: calculatorAnswer,
+          sin: value => trigValue(window.math.sin, value),
+          cos: value => trigValue(window.math.cos, value),
+          tan: value => trigValue(window.math.tan, value),
+          asin: angleResult(window.math.asin),
+          acos: angleResult(window.math.acos),
+          atan: angleResult(window.math.atan),
+          ln: value => window.math.log(value),
+          log: value => window.math.log10(value),
+        };
+        const result = parsed.evaluate(scope);
+        if (typeof result !== "number" || !Number.isFinite(result)) {
+          throw new Error("The result is not a finite number.");
+        }
+        calculatorAnswer = result;
+        calculatorResult.textContent = window.math.format(result, { precision: 14 });
+      } catch (error) {
+        calculatorResult.textContent = error.message || "Invalid expression.";
+      }
+    }
 
     document.querySelectorAll("[data-calc]").forEach(button => {
       button.addEventListener("click", () => {
         const value = button.dataset.calc;
-        const screen = document.getElementById("calc-screen");
-        if (value === "clear") screen.value = "";
-        else if (value === "solve") {
-          try { screen.value = Function('"use strict";return (' + screen.value + ")")(); }
-          catch (_) { screen.value = "Error"; }
-        } else screen.value += value;
+        if (value === "clear") {
+          calculatorInput.value = "";
+          calculatorResult.textContent = "";
+          calculatorAnswer = 0;
+        } else if (value === "backspace") {
+          const start = calculatorInput.selectionStart ?? calculatorInput.value.length;
+          const end = calculatorInput.selectionEnd ?? start;
+          if (start === end && start > 0) calculatorInput.setRangeText("", start - 1, end, "end");
+          else calculatorInput.setRangeText("", start, end, "end");
+          calculatorInput.focus();
+        } else if (value === "evaluate") {
+          evaluateCalculator();
+        } else {
+          insertCalculatorText(value);
+        }
       });
+    });
+    calculatorInput.addEventListener("keydown", event => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        evaluateCalculator();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        toggleCalculator(false);
+      }
+    });
+    document.getElementById("angleModeToggle").addEventListener("click", event => {
+      calculatorAngleMode = calculatorAngleMode === "degrees" ? "radians" : "degrees";
+      event.currentTarget.textContent = `Angle: ${calculatorAngleMode[0].toUpperCase()}${calculatorAngleMode.slice(1)}`;
+      event.currentTarget.setAttribute("aria-pressed", String(calculatorAngleMode === "degrees"));
+      evaluateCalculator();
     });
 
     function updateTimerDisplay() {

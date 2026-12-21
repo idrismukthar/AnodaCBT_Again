@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Anoda CBT | New Question Setter</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+  <link rel="stylesheet" href="/styles/new-setter.css">
+</head>
+<body>
+<%- include("partials/admin_header", { user, current: "setter", subtitle: "New Question Setter" }) %>
+<main class="new-setter-shell">
+  <aside class="new-setter-sidebar" aria-label="Setter stages">
+    <div>
+      <p class="workspace-eyebrow">Question Setter</p>
+      <h1>New examination</h1>
+    </div>
+    <nav class="setter-steps" aria-label="Creation steps">
+      <button class="setter-step active" type="button" data-step="questions">
+        <span>1</span><div><strong>Questions</strong><small id="sidebarQuestionCount">0 added</small></div>
+      </button>
+      <button class="setter-step" type="button" data-step="configure">
+        <span>2</span><div><strong>Configure</strong><small>Not started</small></div>
+      </button>
+      <button class="setter-step" type="button" data-step="preview">
+        <span>3</span><div><strong>Preview</strong><small>Review paper</small></div>
+      </button>
+    </nav>
+  </aside>
+
+  <section class="new-setter-workspace">
+    <header class="workspace-header">
+      <div>
+        <p class="workspace-eyebrow">Create with</p>
+        <h2>Choose a question method</h2>
+      </div>
+      <div class="workspace-actions">
+        <span id="newSetterSaveStatus" class="save-status">Not saved</span>
+        <button id="newSetterDraftsButton" class="button button-quiet" type="button">My drafts</button>
+        <button id="newSetterSaveButton" class="button button-primary" type="button">Save draft</button>
+      </div>
+    </header>
+
+    <div class="method-tabs" role="tablist" aria-label="Question setting method">
+      <button class="method-card active" type="button" role="tab" aria-selected="true" data-method="manual">
+        <span class="method-icon">Aa</span><span><strong>Type manually</strong><small>Add questions one by one</small></span>
+      </button>
+      <button class="method-card" type="button" role="tab" aria-selected="false" data-method="json">
+        <span class="method-icon">{ }</span><span><strong>Upload JSON</strong><small>Template, validate and preview</small></span>
+      </button>
+      <button class="method-card" type="button" role="tab" aria-selected="false" data-method="excel">
+        <span class="method-icon">XLS</span><span><strong>Upload Excel</strong><small>Template, validate and preview</small></span>
+      </button>
+    </div>
+
+    <section id="jsonWorkspace" class="json-workspace hidden" aria-labelledby="jsonTitle">
+      <div class="exam-details-panel">
+        <div class="panel-heading">
+          <div><p class="workspace-eyebrow">Bulk import</p><h3 id="jsonTitle">Upload JSON or ZIP</h3></div>
+        </div>
+        <p>Download the template, add one question per array item, then upload the completed JSON or a ZIP containing JSON and images.</p>
+        <div class="json-actions">
+          <button id="downloadJsonTemplate" class="button button-primary" type="button">Download JSON template</button>
+          <label class="upload-box" for="jsonImportFile">
+            <input id="jsonImportFile" type="file" accept=".json,.zip,application/json,application/zip">
+            <span>Choose JSON or ZIP</span>
+            <small>Maximum file size: 25 MB</small>
+          </label>
+        </div>
+        <p id="jsonImportMessage" class="form-message" role="status" aria-live="polite"></p>
+        <div id="jsonPreviewList" class="question-card-list"></div>
+        <button id="useJsonQuestionsButton" class="button button-primary hidden" type="button">Use these questions</button>
+      </div>
+    </section>
+
+    <section id="excelWorkspace" class="excel-workspace hidden" aria-labelledby="excelTitle">
+      <div class="exam-details-panel">
+        <div class="panel-heading">
+          <div><p class="workspace-eyebrow">Bulk import</p><h3 id="excelTitle">Upload Excel or ZIP</h3></div>
+        </div>
+        <p>Download the template, enter Question, Option A-D, Correct, and an optional image filename. ZIP may contain the XLSX and referenced images.</p>
+        <div class="json-actions">
+          <button id="downloadExcelTemplate" class="button button-primary" type="button">Download Excel template</button>
+          <label class="upload-box" for="excelImportFile">
+            <input id="excelImportFile" type="file" accept=".xlsx,.zip,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/zip">
+            <span>Choose Excel or ZIP</span>
+            <small>Maximum file size: 25 MB</small>
+          </label>
+        </div>
+        <p id="excelImportMessage" class="form-message" role="status" aria-live="polite"></p>
+        <div id="excelPreviewList" class="question-card-list"></div>
+        <button id="useExcelQuestionsButton" class="button button-primary hidden" type="button">Use these questions</button>
+      </div>
+    </section>
+
+    <div id="manualWorkspace" class="manual-workspace">
+      <section class="exam-details-panel" aria-labelledby="examDetailsTitle">
+        <div class="panel-heading">
+          <div><p class="workspace-eyebrow">Step 1</p><h3 id="examDetailsTitle">Examination details</h3></div>
+        </div>
+        <div class="details-grid">
+          <label>Academic session
+            <select id="examAcademicSession">
+              <% academicSessions.forEach((session) => { %>
+                <option value="<%= session %>" <%= session === currentAcademicSession ? "selected" : "" %>><%= session %></option>
+              <% }) %>
+            </select>
+          </label>
+          <label>Term
+            <select id="examTerm">
+              <option value="First_term">First term</option>
+              <option value="Second_term">Second term</option>
+              <option value="Third_term">Third term</option>
+            </select>
+          </label>
+          <label>Class
+            <select id="examClass">
+              <option value="JSS1">JSS 1</option><option value="JSS2">JSS 2</option><option value="JSS3">JSS 3</option>
+              <option value="SSS1">SSS 1</option><option value="SSS2">SSS 2</option><option value="SSS3">SSS 3</option>
+            </select>
+          </label>
+          <label>Subject
+            <select id="subjectName" data-subject-class="examClass" data-placeholder="Choose a subject" required disabled>
+              <option value="">Choose a class first</option>
+            </select>
+          </label>
+          <label>Duration
+            <div class="input-with-unit"><input id="examDuration" type="number" min="1" max="300" value="40"><span>minutes</span></div>
+          </label>
+        </div>
+        <label style="display:block;margin-top:10px;">Draft name
+          <input id="draftName" type="text" maxlength="160" placeholder="SUBJECT_CLASS_TERM_SESSION">
+          <small>Default format: SUBJECT_CLASS_TERM_SESSION. You can change it.</small>
+        </label>
+      </section>
+
+      <section class="question-entry-panel" aria-labelledby="questionEntryTitle">
+        <div class="panel-heading">
+          <div><p class="workspace-eyebrow">Question editor</p><h3 id="questionEntryTitle">Add a question</h3></div>
+          <span id="questionEditorPosition" class="question-position">New question</span>
+        </div>
+
+        <label class="question-label">Question
+          <textarea id="newQText" rows="4" placeholder="Type the question here…"></textarea>
+        </label>
+        <div class="question-image-row">
+          <label class="upload-box" for="newQImage">
+            <input id="newQImage" type="file" accept="image/jpeg,image/png,image/webp">
+            <span>+ Add question image</span>
+            <small>JPG, PNG or WEBP</small>
+          </label>
+          <img id="newQImagePreview" class="question-image-preview hidden" alt="Question image preview">
+        </div>
+
+        <div class="option-editor">
+          <% ["A","B","C","D"].forEach((letter, index) => { %>
+            <div class="option-row">
+              <label class="option-choice" title="Mark as correct">
+                <input type="radio" name="newCorrectOption" value="<%= index %>" <%= index === 0 ? "checked" : "" %>>
+                <span><%= letter %></span>
+              </label>
+              <label class="option-text">Option <%= letter %>
+                <input id="newOption<%= index %>" type="text" placeholder="Enter option <%= letter %>">
+              </label>
+            </div>
+          <% }) %>
+        </div>
+
+        <p id="newSetterMessage" class="form-message" role="status" aria-live="polite"></p>
+        <div class="entry-actions">
+          <button id="cancelEditButton" class="button button-quiet hidden" type="button">Cancel edit</button>
+          <button id="addQuestionButton" class="button button-primary" type="button">Add question</button>
+        </div>
+      </section>
+
+      <section class="question-list-panel" aria-labelledby="questionListTitle">
+        <div class="panel-heading">
+          <div><p class="workspace-eyebrow">Current paper</p><h3 id="questionListTitle">Questions <span id="newSetterQuestionCount">0</span></h3></div>
+          <button id="previewButton" class="button button-quiet" type="button" disabled>Preview paper</button>
+        </div>
+        <div id="newSetterQuestionList" class="question-card-list">
+          <div class="empty-question-state">
+            <strong>No questions yet</strong>
+            <p>Use the editor above to add your first question.</p>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <section id="configureWorkspace" class="configure-workspace hidden" aria-labelledby="configureTitle">
+      <div class="exam-details-panel">
+        <div class="panel-heading">
+          <div><p class="workspace-eyebrow">Examination settings</p><h3 id="configureTitle">Configure this paper</h3></div>
+        </div>
+        <div class="configuration-grid">
+          <label>Questions per student
+            <input id="questionsPerStudent" type="number" min="1" value="20">
+            <small id="availableQuestionCount">0 questions available</small>
+          </label>
+          <fieldset>
+            <legend>Randomize questions?</legend>
+            <label><input type="radio" name="randomizeQuestions" value="yes"> Yes</label>
+            <label><input type="radio" name="randomizeQuestions" value="no" checked> No</label>
+          </fieldset>
+        </div>
+        <div id="randomizeOptions" class="randomize-options hidden">
+          <label><input id="shuffleQuestionsCheckbox" type="checkbox"> Randomize question order</label>
+          <label><input id="shuffleOptionsCheckbox" type="checkbox"> Randomize answer options</label>
+        </div>
+        <div class="mark-calculator">
+          <label>Total examination mark
+            <input id="totalExamMark" type="number" min="0.01" max="60" step="0.01" value="30">
+          </label>
+          <div class="mark-summary">
+            <span>Mark per question</span>
+            <strong id="markPerQuestion">—</strong>
+          </div>
+        </div>
+        <p id="configurationMessage" class="form-message" role="status" aria-live="polite"></p>
+        <button id="validateConfigurationButton" class="button button-primary" type="button">Validate configuration</button>
+        <button id="publishNewSetterButton" class="button button-primary" type="button" disabled>Publish examination</button>
+      </div>
+    </section>
+
+    <dialog id="draftListDialog" class="preview-dialog">
+      <header><div><p class="workspace-eyebrow">Server drafts</p><h2>Continue later</h2></div><button id="closeDraftListButton" type="button" aria-label="Close drafts">×</button></header>
+      <div id="draftListContent" class="draft-list"></div>
+    </dialog>
+
+    <dialog id="questionPreviewDialog" class="preview-dialog">
+      <header><div><p class="workspace-eyebrow">Paper preview</p><h2>Student view</h2></div><button id="closePreviewButton" type="button" aria-label="Close preview">×</button></header>
+      <div id="previewContent"></div>
+    </dialog>
+  </section>
+</main>
+
+<script src="/scripts/subject-dropdowns.js"></script>
+<script src="/scripts/new-setter.js"></script>
+</body>
+</html>

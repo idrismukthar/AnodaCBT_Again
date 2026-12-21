@@ -4,9 +4,19 @@ const sqlite3 = require("sqlite3").verbose();
 const path = require("path");
 const session = require("express-session");
 const fs = require("fs");
+const crypto = require("crypto");
 const multer = require("multer");
 const XLSX = require("xlsx");
 const ExcelJS = require("exceljs");
+const JSZip = require("jszip");
+const {
+  normalizeTraditionalQuestions,
+  calculateMaximumMarks,
+} = require("./lib/traditional-exam");
+const {
+  validateNewSetterConfiguration,
+  remapShuffledOptions,
+} = require("./lib/new-setter");
 let activeSessions = {}; // This resets every time you restart the server
 
 const bcrypt = require('bcrypt');
@@ -28,22 +38,49 @@ const STUDENT_SUBJECT_METADATA = new Set([
 db.serialize(() => {
   // A. RESULTS & EXAMS
   db.run(
-    `CREATE TABLE IF NOT EXISTS results (id INTEGER PRIMARY KEY AUTOINCREMENT, admission_no TEXT, surname TEXT, class TEXT, subject TEXT, score REAL, total INTEGER, weighted_score INTEGER, timestamp DATETIME DEFAULT CURRENT_TIMESTAMP)`
+    `CREATE TABLE IF NOT EXISTS results (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admission_no TEXT,
+      surname TEXT,
+      class TEXT,
+      subject TEXT,
+      score REAL,
+      total INTEGER,
+      weighted_score INTEGER,
+      student_name TEXT,
+      answer_details TEXT,
+      paper_term TEXT,
+      paper_id TEXT,
+      paper_filename TEXT,
+      integrity_signature TEXT,
+      timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`
   );
   db.run(
     `CREATE TABLE IF NOT EXISTS completed_exams (
       admission_no TEXT,
       subject TEXT,
       class TEXT NOT NULL,
-      UNIQUE(admission_no, subject COLLATE NOCASE, class)
+      paper_id TEXT,
+      UNIQUE(admission_no, subject COLLATE NOCASE, class, paper_id)
     )`
   );
   db.run(
-    `CREATE TABLE IF NOT EXISTS active_exams (
-      subject TEXT, class TEXT, is_active INTEGER, paper_file TEXT,
-      PRIMARY KEY (subject, class)
-    )`
+    `CREATE TABLE IF NOT EXISTS active_exams (subject TEXT, class TEXT, is_active INTEGER, PRIMARY KEY (subject, class))`
   );
+  db.run(`CREATE TABLE IF NOT EXISTS exam_papers (
+    paper_id TEXT PRIMARY KEY,
+    academic_session TEXT NOT NULL,
+    term TEXT NOT NULL,
+    class TEXT NOT NULL,
+    subject TEXT NOT NULL COLLATE NOCASE,
+    duration_minutes INTEGER NOT NULL,
+    questions_json TEXT NOT NULL,
+    source_filename TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(academic_session, term, class, subject COLLATE NOCASE)
+  )`);
   db.run(
     `CREATE TABLE IF NOT EXISTS students (admission_no TEXT PRIMARY KEY, class TEXT, surname TEXT, subjects TEXT)`
   );
@@ -69,8 +106,15 @@ db.serialize(() => {
     flags TEXT NOT NULL DEFAULT '[]',
     current_index INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL,
-    paper_file TEXT,
+    paper_snapshot TEXT,
+    paper_filename TEXT,
+    paper_term TEXT,
+    paper_id TEXT,
     PRIMARY KEY (admission_no, class, subject)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS application_secrets (
+    name TEXT PRIMARY KEY,
+    value TEXT NOT NULL
   )`);
 
   // B. STAFF AUTH (NEW)
@@ -95,6 +139,259 @@ db.serialize(() => {
     action TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
   )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_staff_id INTEGER NOT NULL,
+    paper_id TEXT,
+    academic_session TEXT,
+    term TEXT,
+    class TEXT,
+    subject TEXT,
+    duration_minutes INTEGER,
+    maximum_marks REAL,
+    questions_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'draft',
+    revision_no INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    created_by INTEGER NOT NULL,
+    updated_by INTEGER NOT NULL,
+    FOREIGN KEY(owner_staff_id) REFERENCES staff(id),
+    FOREIGN KEY(created_by) REFERENCES staff(id),
+    FOREIGN KEY(updated_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_draft_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    revision_no INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    changed_by INTEGER NOT NULL,
+    change_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(draft_id, revision_no),
+    FOREIGN KEY(draft_id) REFERENCES exam_drafts(id) ON DELETE CASCADE,
+    FOREIGN KEY(changed_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    status TEXT NOT NULL,
+    comments TEXT,
+    actor_staff_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(draft_id) REFERENCES exam_drafts(id) ON DELETE CASCADE,
+    FOREIGN KEY(actor_staff_id) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_banks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    description TEXT,
+    owner_staff_id INTEGER NOT NULL,
+    sharing_scope TEXT NOT NULL DEFAULT 'private',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(owner_staff_id) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bank_id INTEGER,
+    question_text TEXT NOT NULL,
+    marks REAL NOT NULL DEFAULT 1,
+    subject TEXT,
+    class TEXT,
+    topic TEXT,
+    subtopic TEXT,
+    difficulty TEXT NOT NULL DEFAULT 'Medium',
+    question_type TEXT NOT NULL DEFAULT 'Objective',
+    tags TEXT,
+    status TEXT NOT NULL DEFAULT 'draft',
+    author_staff_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    archived_at TEXT,
+    FOREIGN KEY(bank_id) REFERENCES question_banks(id),
+    FOREIGN KEY(author_staff_id) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_options (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id INTEGER NOT NULL,
+    option_order INTEGER NOT NULL,
+    option_text TEXT NOT NULL,
+    is_correct INTEGER NOT NULL DEFAULT 0,
+    UNIQUE(question_id, option_order),
+    FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_tags (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id INTEGER NOT NULL,
+    tag TEXT NOT NULL,
+    UNIQUE(question_id, tag COLLATE NOCASE),
+    FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_bank_permissions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    bank_id INTEGER NOT NULL,
+    staff_id INTEGER NOT NULL,
+    permission TEXT NOT NULL DEFAULT 'use',
+    granted_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(bank_id, staff_id),
+    FOREIGN KEY(bank_id) REFERENCES question_banks(id) ON DELETE CASCADE,
+    FOREIGN KEY(staff_id) REFERENCES staff(id),
+    FOREIGN KEY(granted_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_versions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    changed_by INTEGER NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(question_id) REFERENCES questions(id) ON DELETE CASCADE,
+    FOREIGN KEY(changed_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_usage (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    question_id INTEGER NOT NULL,
+    paper_id TEXT,
+    attempt_id TEXT,
+    used_by INTEGER,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(question_id) REFERENCES questions(id),
+    FOREIGN KEY(used_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_sections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    question_count INTEGER,
+    marks_per_question REAL,
+    maximum_marks REAL,
+    FOREIGN KEY(paper_id) REFERENCES exam_papers(paper_id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_question_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id TEXT NOT NULL,
+    bank_id INTEGER,
+    question_count INTEGER NOT NULL,
+    shuffle_questions INTEGER NOT NULL DEFAULT 0,
+    shuffle_options INTEGER NOT NULL DEFAULT 0,
+    topic_quotas TEXT,
+    difficulty_rules TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(paper_id) REFERENCES exam_papers(paper_id),
+    FOREIGN KEY(bank_id) REFERENCES question_banks(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_paper_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    paper_id TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    question_id INTEGER,
+    snapshot_json TEXT NOT NULL,
+    UNIQUE(paper_id, position),
+    FOREIGN KEY(paper_id) REFERENCES exam_papers(paper_id),
+    FOREIGN KEY(question_id) REFERENCES questions(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_attempt_questions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admission_no TEXT NOT NULL,
+    class TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    paper_id TEXT,
+    position INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(admission_no, class, subject, paper_id, position)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS question_import_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    import_type TEXT NOT NULL,
+    operator_staff_id INTEGER NOT NULL,
+    source_name TEXT,
+    status TEXT NOT NULL DEFAULT 'preview',
+    valid_count INTEGER NOT NULL DEFAULT 0,
+    invalid_count INTEGER NOT NULL DEFAULT 0,
+    duplicate_count INTEGER NOT NULL DEFAULT 0,
+    skipped_count INTEGER NOT NULL DEFAULT 0,
+    error_report TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT,
+    FOREIGN KEY(operator_staff_id) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS exam_attempt_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    admission_no TEXT NOT NULL,
+    class TEXT,
+    subject TEXT,
+    paper_id TEXT,
+    event_type TEXT NOT NULL,
+    details TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS new_setter_assets (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_staff_id INTEGER NOT NULL,
+    draft_id INTEGER,
+    filename TEXT NOT NULL,
+    stored_name TEXT NOT NULL,
+    mime_type TEXT,
+    file_size INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY(owner_staff_id) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS new_setter_import_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    operator_staff_id INTEGER NOT NULL,
+    import_type TEXT NOT NULL,
+    source_name TEXT,
+    status TEXT NOT NULL DEFAULT 'preview',
+    valid_count INTEGER NOT NULL DEFAULT 0,
+    invalid_count INTEGER NOT NULL DEFAULT 0,
+    error_report TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    completed_at TEXT,
+    FOREIGN KEY(operator_staff_id) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS new_setter_drafts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    owner_staff_id INTEGER NOT NULL,
+    setting_method TEXT NOT NULL DEFAULT 'manual',
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    configuration_json TEXT NOT NULL DEFAULT '{}',
+    questions_json TEXT NOT NULL DEFAULT '[]',
+    asset_manifest_json TEXT NOT NULL DEFAULT '[]',
+    status TEXT NOT NULL DEFAULT 'draft',
+    revision_no INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_by INTEGER,
+    FOREIGN KEY(owner_staff_id) REFERENCES staff(id),
+    FOREIGN KEY(updated_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS new_setter_draft_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    revision_no INTEGER NOT NULL,
+    snapshot_json TEXT NOT NULL,
+    changed_by INTEGER NOT NULL,
+    change_reason TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(draft_id, revision_no),
+    FOREIGN KEY(draft_id) REFERENCES new_setter_drafts(id) ON DELETE CASCADE,
+    FOREIGN KEY(changed_by) REFERENCES staff(id)
+  )`);
+  db.run(`CREATE TABLE IF NOT EXISTS new_setter_draft_collaborators (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    draft_id INTEGER NOT NULL,
+    staff_id INTEGER NOT NULL,
+    access_level TEXT NOT NULL DEFAULT 'edit',
+    last_opened_at TEXT,
+    last_saved_at TEXT,
+    UNIQUE(draft_id, staff_id),
+    FOREIGN KEY(draft_id) REFERENCES new_setter_drafts(id) ON DELETE CASCADE,
+    FOREIGN KEY(staff_id) REFERENCES staff(id)
+  )`);
 
   // C. ACTIVE SESSIONS (NEW - PERSISTENT)
   db.run(`CREATE TABLE IF NOT EXISTS active_sessions (
@@ -118,6 +415,19 @@ function runDb(sql, params = []) {
   });
 }
 
+async function logAttemptEvent(admissionNo, studentClass, subject, paperId, eventType, details = "") {
+  try {
+    await runDb(
+      `INSERT INTO exam_attempt_events
+       (admission_no, class, subject, paper_id, event_type, details)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [admissionNo, studentClass, subject, paperId || null, eventType, String(details).slice(0, 500)]
+    );
+  } catch (error) {
+    console.error("Attempt event audit failed:", error);
+  }
+}
+
 function allDb(sql, params = []) {
   return new Promise((resolve, reject) => {
     db.all(sql, params, (err, rows) => {
@@ -127,101 +437,381 @@ function allDb(sql, params = []) {
   });
 }
 
-const VALID_CLASSES = new Set(["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"]);
-const ACADEMIC_SESSION_START_YEAR = 2025;
-const EXAM_TERMS = ["First Term", "Second Term", "Third Term"];
+function getDb(sql, params = []) {
+  return new Promise((resolve, reject) => {
+    db.get(sql, params, (err, row) => {
+      if (err) return reject(err);
+      resolve(row);
+    });
+  });
+}
 
-function getAcademicSessions() {
-  const currentYear = Math.max(ACADEMIC_SESSION_START_YEAR, new Date().getFullYear());
-  return Array.from(
-    { length: currentYear - ACADEMIC_SESSION_START_YEAR + 1 },
-    (_, index) => {
-      const year = ACADEMIC_SESSION_START_YEAR + index;
-      return `${year}/${year + 1}`;
-    }
+const LIVE_SESSION_TIMEOUT_MS = 60 * 1000;
+const STUDENT_RESCUE_WINDOW_MS = 24 * 60 * 60 * 1000;
+const examPapers = new Map();
+const EXAM_TERMS = new Map([
+  ["first term", "First_term"],
+  ["first_term", "First_term"],
+  ["second term", "Second_term"],
+  ["second_term", "Second_term"],
+  ["third term", "Third_term"],
+  ["third_term", "Third_term"],
+]);
+const ACADEMIC_SESSION_START_YEAR = 2025;
+const SCORECARD_HEADERS = [
+  "Number",
+  "Question",
+  "Answer Chosen",
+  "Correct Answer",
+  "Correct or Wrong",
+];
+const examFinalizations = new Map();
+
+async function getScorecardSigningKey() {
+  if (process.env.RESULTS_SIGNING_SECRET) return process.env.RESULTS_SIGNING_SECRET;
+
+  let secret = await getDb(
+    `SELECT value FROM application_secrets WHERE name = 'scorecard_hmac_key'`
+  );
+  if (!secret) {
+    await runDb(
+      `INSERT OR IGNORE INTO application_secrets (name, value) VALUES (?, ?)`,
+      ["scorecard_hmac_key", crypto.randomBytes(32).toString("hex")]
+    );
+    secret = await getDb(
+      `SELECT value FROM application_secrets WHERE name = 'scorecard_hmac_key'`
+    );
+  }
+  if (!secret?.value) throw new Error("The scorecard signing key is unavailable.");
+  return secret.value;
+}
+
+function scorecardSigningPayload(metadata, answerRows) {
+  return JSON.stringify({
+    version: "1",
+    resultId: String(metadata.resultId),
+    admissionNo: String(metadata.admissionNo),
+    studentName: String(metadata.studentName),
+    studentClass: String(metadata.studentClass),
+    term: String(metadata.term),
+    subject: String(metadata.subject),
+    paperFilename: String(metadata.paperFilename),
+    submittedAt: String(metadata.submittedAt),
+    rawScore: String(metadata.rawScore),
+    totalQuestions: String(metadata.totalQuestions),
+    weightedScore: String(metadata.weightedScore),
+    answers: answerRows.map((row) => SCORECARD_HEADERS.map((_, index) => String(row[index] ?? ""))),
+  });
+}
+
+async function signScorecard(metadata, answerRows) {
+  const key = await getScorecardSigningKey();
+  return crypto
+    .createHmac("sha256", key)
+    .update(scorecardSigningPayload(metadata, answerRows), "utf8")
+    .digest("hex");
+}
+
+function scorecardSignaturesMatch(supplied, expected) {
+  if (typeof supplied !== "string" ||
+      typeof expected !== "string" ||
+      !/^[a-f0-9]{64}$/i.test(supplied) ||
+      !/^[a-f0-9]{64}$/i.test(expected)) {
+    return false;
+  }
+  return crypto.timingSafeEqual(
+    Buffer.from(supplied, "hex"),
+    Buffer.from(expected, "hex")
   );
 }
 
-function getCurrentAcademicSession() {
-  const year = Math.max(ACADEMIC_SESSION_START_YEAR, new Date().getFullYear());
-  return `${year}/${year + 1}`;
-}
-
-function normalizeAcademicSession(value) {
-  return getAcademicSessions().includes(value) ? value : null;
-}
-
-function getExamMetadata(fileName) {
-  const stem = path.basename(fileName).replace(/\.json$/i, "");
-  const sessionMatch = stem.match(/^(\d{4})-(\d{4})_(?=(?:First|Second|Third)[ _]?Term_)/i);
-  let storedSession = null;
-  if (!sessionMatch) {
-    const filePath = path.join(__dirname, "data", "exams", path.basename(fileName));
-    if (fs.existsSync(filePath)) {
-      const examData = JSON.parse(fs.readFileSync(filePath, "utf8"));
-      storedSession = normalizeAcademicSession(examData.academicSession);
-    }
+function answerIndexForValue(value) {
+  if (typeof value === "number") {
+    return Number.isSafeInteger(value) ? value : null;
   }
-  const academicSession = sessionMatch
-    ? `${sessionMatch[1]}/${sessionMatch[2]}`
-    : storedSession || getCurrentAcademicSession();
-  const termStem = sessionMatch ? stem.slice(sessionMatch[0].length) : stem;
-  const termMatch = termStem.match(/^(First|Second|Third)[ _]?Term_/i);
-  const term = termMatch
-    ? `${termMatch[1][0].toUpperCase()}${termMatch[1].slice(1).toLowerCase()} Term`
-    : "Other";
-  const remaining = termMatch ? termStem.slice(termMatch[0].length) : termStem;
-  const classMatch = remaining.match(/^(JSS|SSS)[ _]?([1-3])(?:_|$)/i);
-  const className = classMatch ? `${classMatch[1].toUpperCase()}${classMatch[2]}` : "EXAM";
-  const subject = classMatch
-    ? remaining.slice(classMatch[0].length).replace(/_/g, " ").trim()
-    : remaining.replace(/_/g, " ").trim();
-
-  return {
-    fileName: path.basename(fileName),
-    displayName: stem.replace(/_/g, " "),
-    academicSession,
-    term,
-    className,
-    subject,
-  };
+  if (typeof value === "string" && /^(0|[1-9]\d*)$/.test(value)) {
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  return null;
 }
 
-function getExamFiles() {
-  const examsDirectory = path.join(__dirname, "data", "exams");
-  return fs.readdirSync(examsDirectory)
-    .filter((fileName) => path.extname(fileName).toLowerCase() === ".json")
-    .map(getExamMetadata);
+function scorecardAnswerRows(questions, savedAnswers) {
+  return questions.map((question, index) => {
+    const rawAnswer = savedAnswers[index];
+    const selectedIndex = answerIndexForValue(rawAnswer);
+    const hasAnswer = selectedIndex !== null &&
+      selectedIndex >= 0 &&
+      selectedIndex < question.options.length;
+    const correctIndex = Number(question.correct);
+    const correctAnswer = Number.isSafeInteger(correctIndex) &&
+      correctIndex >= 0 &&
+      correctIndex < question.options.length
+      ? `${String.fromCharCode(65 + correctIndex)}. ${String(question.options[correctIndex])}`
+      : "Correct answer unavailable";
+
+    return [
+      String(index + 1),
+      String(question.text || ""),
+      hasAnswer
+        ? `${String.fromCharCode(65 + selectedIndex)}. ${String(question.options[selectedIndex])}`
+        : "No answer",
+      correctAnswer,
+      hasAnswer
+        ? selectedIndex === correctIndex ? "Correct" : "Wrong"
+        : "Unanswered",
+    ];
+  });
 }
 
-async function ensureLegacyPaperSessions() {
-  const examsDirectory = path.join(__dirname, "data", "exams");
-  const fileNames = fs.readdirSync(examsDirectory)
-    .filter((fileName) => path.extname(fileName).toLowerCase() === ".json");
-  for (const fileName of fileNames) {
-    const stem = path.basename(fileName).replace(/\.json$/i, "");
-    if (/^\d{4}-\d{4}_(?=(?:First|Second|Third)[ _]?Term_)/i.test(stem)) continue;
-    const filePath = path.join(examsDirectory, fileName);
-    let examData;
+function finalizeExamAttempt(admissionNo, studentClass, subject) {
+  const key = `${admissionNo}\u0000${studentClass}\u0000${subject.toLocaleLowerCase()}`;
+  if (examFinalizations.has(key)) return examFinalizations.get(key);
+
+  const finalization = finalizeExamAttemptOnce(admissionNo, studentClass, subject)
+    .finally(() => examFinalizations.delete(key));
+  examFinalizations.set(key, finalization);
+  return finalization;
+}
+
+async function finalizeExamAttemptOnce(admissionNo, studentClass, subject) {
+  await runDb("BEGIN IMMEDIATE");
+  try {
+    const attempt = await getDb(
+      `SELECT answers, paper_snapshot, paper_filename, paper_term, paper_id FROM exam_attempts
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+      [admissionNo, studentClass, subject]
+    );
+    if (!attempt) {
+      await runDb("COMMIT");
+      return null;
+    }
+
+    const existingCompletion = await getDb(
+      `SELECT 1 FROM completed_exams
+       WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+         AND (paper_id = ? OR paper_id IS NULL)`,
+      [admissionNo, subject, studentClass, attempt.paper_id]
+    );
+    if (existingCompletion) {
+      await runDb(
+        `DELETE FROM exam_attempts
+         WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+        [admissionNo, studentClass, subject]
+      );
+      await runDb(
+        `UPDATE active_sessions SET status = 'completed', lastSeen = ?
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE`,
+        [Date.now(), admissionNo, subject]
+      );
+      await runDb("COMMIT");
+      return { alreadyCompleted: true };
+    }
+
+    const hasPaperSnapshot = Boolean(attempt.paper_snapshot && attempt.paper_filename);
+    let paperQuestions;
+    let paperFilename = attempt.paper_filename || "";
+    let paperTerm = attempt.paper_term || "";
+    if (attempt.paper_snapshot) {
+      try {
+        const snapshot = JSON.parse(attempt.paper_snapshot);
+        if (Array.isArray(snapshot.questions) && snapshot.questions.length) {
+          paperQuestions = snapshot.questions;
+        } else {
+          throw new Error("The stored exam paper snapshot has no questions.");
+        }
+      } catch (error) {
+        throw new Error(`The exam paper snapshot for ${admissionNo} ${subject} is invalid: ${error.message}`);
+      }
+    } else {
+      const fallbackPaper = loadExamPaper(studentClass, subject);
+      paperQuestions = fallbackPaper.examData.questions;
+    }
+    if (hasPaperSnapshot && !paperTerm) {
+      paperTerm = examTermFromFilename(paperFilename);
+    }
+
+    let savedAnswers;
     try {
-      examData = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
+      savedAnswers = JSON.parse(attempt.answers || "{}");
     } catch (error) {
-      throw new Error(`Could not read legacy exam paper ${fileName}: ${error.message}`);
+      throw new Error(`Saved answers for ${admissionNo} ${subject} are invalid JSON: ${error.message}`);
     }
-    if (!examData || !Array.isArray(examData.questions)) {
-      throw new Error(`Legacy exam paper ${fileName} does not contain a valid questions list.`);
+    if (!savedAnswers || typeof savedAnswers !== "object" || Array.isArray(savedAnswers)) {
+      throw new Error(`Saved answers for ${admissionNo} ${subject} are not an answer map.`);
     }
-    if (normalizeAcademicSession(examData.academicSession)) continue;
-    examData.academicSession = getCurrentAcademicSession();
-    await fs.promises.writeFile(filePath, JSON.stringify(examData, null, 2));
+
+    let rawScore = 0;
+    paperQuestions.forEach((question, index) => {
+      const selectedIndex = answerIndexForValue(savedAnswers[index]);
+      if (selectedIndex !== null &&
+          selectedIndex >= 0 &&
+          selectedIndex < question.options.length &&
+          selectedIndex === Number(question.correct)) {
+        rawScore += Number(question.marks || 1);
+      }
+    });
+    rawScore = Math.round(rawScore * 100) / 100;
+    const maximumMarks = calculateMaximumMarks(paperQuestions);
+    const weightedScore = rawScore;
+    const student = await getDb(
+      `SELECT * FROM students WHERE admission_no = ?`,
+      [admissionNo]
+    );
+    const session = await getDb(
+      `SELECT surname FROM active_sessions WHERE admission_no = ?`,
+      [admissionNo]
+    );
+
+    await runDb(
+      `INSERT OR IGNORE INTO completed_exams (admission_no, subject, class, paper_id)
+       VALUES (?, ?, ?, ?)`,
+      [admissionNo, subject, studentClass, attempt.paper_id]
+    );
+    const completion = await getDb(
+      `SELECT 1 FROM completed_exams
+       WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+         AND (paper_id = ? OR paper_id IS NULL)`,
+      [admissionNo, subject, studentClass, attempt.paper_id]
+    );
+    if (!completion) throw new Error("The completion record could not be verified.");
+
+    const existingResult = await getDb(
+      `SELECT id FROM results
+       WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+         AND (? IS NULL AND paper_id IS NULL OR paper_id = ?)`,
+      [admissionNo, subject, studentClass, attempt.paper_id, attempt.paper_id]
+    );
+    const studentName = [
+      student?.surname,
+      student?.m_name,
+      student?.l_name,
+    ].filter(Boolean).join(" ") || student?.name || session?.surname || "Student";
+    const answerRows = scorecardAnswerRows(paperQuestions, savedAnswers);
+    const answerDetails = hasPaperSnapshot ? JSON.stringify({
+      version: 1,
+      answers: answerRows,
+      rawScore,
+      totalQuestions: paperQuestions.length,
+      maximumMarks,
+      weightedScore,
+      paperFilename,
+      paperTerm,
+    }) : null;
+
+    let resultId = existingResult?.id;
+    if (!resultId) {
+      const insertedResult = await runDb(
+        `INSERT INTO results
+         (admission_no, surname, class, subject, score, total, weighted_score,
+          student_name, answer_details, paper_term, paper_id, paper_filename, integrity_signature)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        [
+          admissionNo,
+          student?.surname || session?.surname || "Student",
+          studentClass,
+          subject,
+          rawScore,
+          maximumMarks,
+          weightedScore,
+          studentName,
+          answerDetails,
+          paperTerm,
+          attempt.paper_id,
+          paperFilename,
+        ]
+      );
+      resultId = insertedResult.lastID;
+    } else {
+      await runDb(
+        `UPDATE results
+         SET surname = ?, score = ?, total = ?, weighted_score = ?, student_name = ?,
+             answer_details = ?, paper_term = ?, paper_id = ?, paper_filename = ?,
+             integrity_signature = NULL
+         WHERE id = ?`,
+        [
+          student?.surname || session?.surname || "Student",
+          rawScore,
+          maximumMarks,
+          weightedScore,
+          studentName,
+          answerDetails,
+          paperTerm,
+          attempt.paper_id,
+          paperFilename,
+          resultId,
+        ]
+      );
+    }
+
+    const resultRecord = await getDb(
+      `SELECT timestamp FROM results WHERE id = ?`,
+      [resultId]
+    );
+    if (!resultRecord?.timestamp) throw new Error("The saved result timestamp could not be loaded.");
+    const signatureMetadata = {
+      resultId,
+      admissionNo,
+      studentName,
+      studentClass,
+      term: paperTerm,
+      subject,
+      paperFilename,
+      submittedAt: resultRecord.timestamp,
+      rawScore,
+      totalQuestions: paperQuestions.length,
+      maximumMarks,
+      weightedScore,
+    };
+    const integritySignature = hasPaperSnapshot
+      ? await signScorecard(signatureMetadata, answerRows)
+      : null;
+    await runDb(
+      `UPDATE results SET integrity_signature = ? WHERE id = ?`,
+      [integritySignature, resultId]
+    );
+
+    await runDb(
+      `DELETE FROM exam_attempts
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+      [admissionNo, studentClass, subject]
+    );
+    await runDb(
+      `UPDATE active_sessions SET status = 'completed', lastSeen = ?
+       WHERE admission_no = ? AND subject = ? COLLATE NOCASE`,
+      [Date.now(), admissionNo, subject]
+    );
+    await runDb("COMMIT");
+    return { score: weightedScore };
+  } catch (error) {
+    try {
+      await runDb("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Expired examination finalization rollback failed:", rollbackError);
+    }
+    throw error;
   }
 }
 
-function isSafeExamFileName(fileName) {
-  return typeof fileName === "string" &&
-    path.basename(fileName) === fileName &&
-    path.extname(fileName).toLowerCase() === ".json";
+async function finalizeExpiredExamAttempts() {
+  const expiredAttempts = await allDb(
+    `SELECT admission_no, class, subject FROM exam_attempts
+     WHERE started_at + duration_ms <= ?`,
+    [Date.now()]
+  );
+  for (const attempt of expiredAttempts) {
+    try {
+      await finalizeExamAttempt(attempt.admission_no, attempt.class, attempt.subject);
+    } catch (error) {
+      console.error(
+        `Automatic examination finalization failed for ${attempt.admission_no} ${attempt.subject}:`,
+        error
+      );
+    }
+  }
 }
+
+const VALID_CLASSES = new Set(["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"]);
 
 function subjectLevelForClass(studentClass) {
   if (!VALID_CLASSES.has(studentClass)) return null;
@@ -240,27 +830,81 @@ function subjectNamesMatch(first, second) {
 }
 
 function findExamFileName(studentClass, subject) {
-  const matches = getExamFiles().filter((paper) =>
-    paper.className.toUpperCase() === studentClass.toUpperCase() &&
-    subjectNamesMatch(paper.subject, subject)
-  );
-  const currentSession = getCurrentAcademicSession();
-  const sessionYear = (paper) => Number(paper.academicSession.split("/")[0]) || 0;
-  matches.sort((first, second) => sessionYear(second) - sessionYear(first));
-  return (
-    matches.find((paper) => paper.academicSession === currentSession)?.fileName ||
-    matches[0]?.fileName
+  const examsDir = path.join(__dirname, "data", "exams");
+  return fs.readdirSync(examsDir).find((fileName) => {
+    if (path.extname(fileName).toLocaleLowerCase() !== ".json") return false;
+    const parts = path.basename(fileName).replace(/\.json$/i, "").split("_");
+    const classIndex = parts.findIndex((part) => part.toLocaleUpperCase() === studentClass.toLocaleUpperCase());
+    if (classIndex < 0) return false;
+    return subjectNamesMatch(parts.slice(classIndex + 1).join(" "), subject);
+  });
+}
+
+function getCurrentAcademicSession() {
+  const year = new Date().getFullYear();
+  return `${year}/${year + 1}`;
+}
+
+function getAcademicSessions() {
+  const currentYear = Math.max(ACADEMIC_SESSION_START_YEAR, new Date().getFullYear());
+  return Array.from(
+    { length: currentYear - ACADEMIC_SESSION_START_YEAR + 1 },
+    (_, index) => {
+      const year = ACADEMIC_SESSION_START_YEAR + index;
+      return `${year}/${year + 1}`;
+    }
   );
 }
 
-function loadExamPaper(studentClass, subject, preferredFileName = null) {
-  const fileName = preferredFileName || findExamFileName(studentClass, subject);
-  if (!fileName) throw new Error(`Exam file not found for ${subject} in ${studentClass}.`);
-  if (!isSafeExamFileName(fileName)) throw new Error("The selected examination file name is invalid.");
-  const metadata = getExamMetadata(fileName);
-  if (metadata.className !== studentClass || !subjectNamesMatch(metadata.subject, subject)) {
-    throw new Error(`Exam file ${fileName} does not match ${subject} in ${studentClass}.`);
+function normalizeAcademicSession(value) {
+  const academicSession = typeof value === "string" ? value.trim() : "";
+  if (!getAcademicSessions().includes(academicSession)) {
+    throw new Error("Choose a valid academic session.");
   }
+  return academicSession;
+}
+
+function examPaperKey(term, studentClass, subject, academicSession = getCurrentAcademicSession()) {
+  return `${academicSession}\u0000${term}\u0000${studentClass}\u0000${subject.toLocaleLowerCase()}`;
+}
+
+function findCachedExamPaper(studentClass, subject, term, paperId) {
+  if (paperId) {
+    for (const paper of examPapers.values()) {
+      if (paper.paperId === paperId) return paper;
+    }
+    return null;
+  }
+  if (term) {
+    const normalizedTerm = EXAM_TERMS.get(String(term).trim().toLocaleLowerCase()) ||
+      String(term).trim();
+    return examPapers.get(examPaperKey(normalizedTerm, studentClass, subject)) || null;
+  }
+  for (const paper of examPapers.values()) {
+    if (paper.class === studentClass && subjectNamesMatch(paper.subject, subject)) return paper;
+  }
+  return null;
+}
+
+function loadExamPaper(studentClass, subject, term, paperId) {
+  const cachedPaper = findCachedExamPaper(studentClass, subject, term, paperId);
+  if (cachedPaper) {
+    return {
+      fileName: cachedPaper.sourceFilename || `${cachedPaper.term}_${cachedPaper.class}_${cachedPaper.subject}.json`,
+      examData: {
+        paperId: cachedPaper.paperId,
+        term: cachedPaper.term,
+        class: cachedPaper.class,
+        subject: cachedPaper.subject,
+        duration: cachedPaper.durationMinutes,
+        questions: cachedPaper.questions,
+      },
+      durationMinutes: cachedPaper.durationMinutes,
+    };
+  }
+
+  const fileName = findExamFileName(studentClass, subject);
+  if (!fileName) throw new Error(`Exam file not found for ${subject} in ${studentClass}.`);
 
   const filePath = path.join(__dirname, "data", "exams", fileName);
   const examData = JSON.parse(fs.readFileSync(filePath, "utf8"));
@@ -272,6 +916,285 @@ function loadExamPaper(studentClass, subject, preferredFileName = null) {
     throw new Error(`Exam file ${fileName} has an invalid duration.`);
   }
   return { fileName, examData, durationMinutes };
+}
+
+function examTermFromFilename(fileName) {
+  const basename = path.basename(fileName, path.extname(fileName));
+  const parts = basename.split("_");
+  const classIndex = parts.findIndex((part) => /^([JS]SS)[1-3]$/i.test(part));
+  if (classIndex < 1) return "";
+  const prefix = parts.slice(0, classIndex).join(" ").replace(/_/g, " ").trim().toLocaleLowerCase();
+  return EXAM_TERMS.get(prefix.replace(/\s+/g, " ")) || "";
+}
+
+function createPaperSnapshot(paper) {
+  return JSON.stringify({
+    questions: paper.examData.questions.map((question) => ({
+      questionId: question.questionId || crypto.randomUUID(),
+      text: String(question.text || ""),
+      options: Array.isArray(question.options) ? question.options.map(String) : [],
+      correct: Number(question.correct),
+      marks: Number(question.marks || 1),
+      image: question.image || "",
+    })),
+  });
+}
+
+function normalizeExamQuestions(questions, existingQuestions = []) {
+  return normalizeTraditionalQuestions(questions, existingQuestions);
+}
+
+function secureShuffle(items) {
+  const shuffled = items.slice();
+  for (let index = shuffled.length - 1; index > 0; index--) {
+    const random = crypto.randomBytes(4).readUInt32BE(0);
+    const swapIndex = random % (index + 1);
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
+  }
+  return shuffled;
+}
+
+async function generateBankAttemptPaper(paperId, student, subject) {
+  const rule = await getDb(
+    `SELECT * FROM exam_question_rules WHERE paper_id = ? ORDER BY id DESC LIMIT 1`,
+    [paperId]
+  );
+  if (!rule) return null;
+
+  let eligible;
+  if (rule.bank_id) {
+    const questions = await allDb(
+      `SELECT q.*, o.option_order, o.option_text, o.is_correct
+       FROM questions q
+       LEFT JOIN question_options o ON o.question_id = q.id
+       WHERE q.bank_id = ? AND q.status != 'archived'
+       ORDER BY q.id, o.option_order`,
+      [rule.bank_id]
+    );
+    const grouped = new Map();
+    questions.forEach((row) => {
+      if (!grouped.has(row.id)) grouped.set(row.id, { question: row, options: [], image: "" });
+      if (row.option_order !== null) {
+        grouped.get(row.id).options[row.option_order] = row.option_text;
+        if (row.is_correct) grouped.get(row.id).correct = row.option_order;
+      }
+    });
+    eligible = [...grouped.values()].map((item) => ({
+      questionId: crypto.randomUUID(),
+      text: item.question.question_text,
+      options: item.options,
+      correct: item.correct,
+      marks: Number(item.question.marks || 1),
+      image: "",
+    }));
+  } else {
+    const paper = await getDb(
+      `SELECT questions_json FROM exam_papers WHERE paper_id = ?`,
+      [paperId]
+    );
+    if (!paper) throw new Error("The published paper could not be loaded.");
+    let paperQuestions;
+    try {
+      paperQuestions = JSON.parse(paper.questions_json);
+    } catch (_) {
+      throw new Error("The published paper contains invalid question JSON.");
+    }
+    eligible = paperQuestions.map((question) => ({
+      questionId: question.questionId || crypto.randomUUID(),
+      text: String(question.text || ""),
+      options: Array.isArray(question.options) ? question.options.map(String) : [],
+      correct: Number(question.correct),
+      marks: Number(question.marks || 1),
+      image: question.image || "",
+    }));
+  }
+
+  eligible = eligible.filter((item) =>
+    item.options.length === 4 &&
+    item.options.every((option) => typeof option === "string" && option.trim()) &&
+    Number.isSafeInteger(item.correct) &&
+    item.correct >= 0 &&
+    item.correct <= 3
+  );
+  if (eligible.length < rule.question_count) {
+    throw new Error(`The paper has ${eligible.length} eligible questions but ${rule.question_count} are required.`);
+  }
+  eligible = rule.shuffle_questions
+    ? secureShuffle(eligible).slice(0, rule.question_count)
+    : eligible.slice(0, rule.question_count);
+  const variant = eligible.map((item) => {
+    let options = item.options.slice();
+    let correct = item.correct;
+    if (rule.shuffle_options) {
+      const indexes = [0, 1, 2, 3];
+      const shuffledIndexes = secureShuffle(indexes);
+      const remapped = remapShuffledOptions(options, correct, shuffledIndexes);
+      options = remapped.options;
+      correct = remapped.correct;
+    }
+    return {
+      questionId: crypto.randomUUID(),
+      text: item.text,
+      options,
+      correct,
+      marks: Number(item.marks || 1),
+      image: item.image || "",
+    };
+  });
+  for (let position = 0; position < variant.length; position++) {
+    await runDb(
+      `INSERT OR IGNORE INTO exam_attempt_questions
+       (admission_no, class, subject, paper_id, position, snapshot_json)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [student.admission_no, student.class, subject, paperId, position, JSON.stringify(variant[position])]
+    );
+  }
+  return { questions: variant };
+}
+
+async function saveExamPaper({
+  paperId,
+  academicSession,
+  term,
+  studentClass,
+  subject,
+  duration,
+  questions,
+  maximumMarks,
+}) {
+  const normalizedAcademicSession = normalizeAcademicSession(academicSession || getCurrentAcademicSession());
+  const normalizedTerm = EXAM_TERMS.get(String(term).trim().toLocaleLowerCase());
+  if (!normalizedTerm) throw new Error("Choose First Term, Second Term, or Third Term.");
+  if (!subjectLevelForClass(studentClass) || !subjectNameIsValid(subject)) {
+    throw new Error("Choose a valid class and subject.");
+  }
+  if (!Number.isSafeInteger(duration) || duration < 1 || duration > 300) {
+    throw new Error("Exam duration must be a whole number between 1 and 300 minutes.");
+  }
+  if (!Array.isArray(questions) || !questions.length || questions.length > 500) {
+    throw new Error("An exam must contain between 1 and 500 questions.");
+  }
+
+  await runDb("BEGIN IMMEDIATE");
+  let paperUniqueId;
+  let normalizedQuestions;
+  const sourceFilename = `${normalizedAcademicSession.replace("/", "-")}_${normalizedTerm}_${studentClass}_${subject.trim().replace(/\s+/g, "_")}.json`;
+  try {
+    const existing = paperId
+      ? await getDb(
+          `SELECT paper_id, questions_json FROM exam_papers WHERE paper_id = ?`,
+          [paperId]
+        )
+      : await getDb(
+          `SELECT paper_id, questions_json FROM exam_papers
+           WHERE academic_session = ? AND term = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+          [normalizedAcademicSession, normalizedTerm, studentClass, subject.trim()]
+        );
+    if (paperId && !existing) {
+      throw new Error("The paper being edited no longer exists. Reload the Exam Library.");
+    }
+    if (existing) {
+      const conflictingPaper = await getDb(
+        `SELECT paper_id FROM exam_papers
+         WHERE academic_session = ? AND term = ? AND class = ? AND subject = ? COLLATE NOCASE
+           AND paper_id != ?`,
+        [normalizedAcademicSession, normalizedTerm, studentClass, subject.trim(), existing.paper_id]
+      );
+      if (conflictingPaper) {
+        throw new Error("A paper already exists for this session, term, class, and subject.");
+      }
+    }
+    const existingQuestions = existing ? JSON.parse(existing.questions_json) : [];
+    normalizedQuestions = normalizeExamQuestions(questions, existingQuestions);
+    const calculatedMaximum = calculateMaximumMarks(normalizedQuestions);
+    if (maximumMarks !== undefined && Number(maximumMarks) !== calculatedMaximum) {
+      throw new Error(`Configured maximum marks (${maximumMarks}) does not match the calculated maximum (${calculatedMaximum}).`);
+    }
+    paperUniqueId = existing?.paper_id || crypto.randomUUID();
+    const otherPapers = await allDb(
+      `SELECT questions_json FROM exam_papers WHERE paper_id != ?`,
+      [paperUniqueId]
+    );
+    const questionIdsInOtherPapers = new Set();
+    for (const otherPaper of otherPapers) {
+      const otherQuestions = JSON.parse(otherPaper.questions_json);
+      if (Array.isArray(otherQuestions)) {
+        otherQuestions.forEach((question) => {
+          if (question.questionId) questionIdsInOtherPapers.add(question.questionId);
+        });
+      }
+    }
+    const duplicateQuestionId = normalizedQuestions.find((question) =>
+      questionIdsInOtherPapers.has(question.questionId)
+    );
+    if (duplicateQuestionId) {
+      throw new Error("A question ID is already used by another paper. Download a fresh JSON template to create unique question IDs.");
+    }
+    if (paperId) {
+      await runDb(
+        `UPDATE exam_papers
+         SET academic_session = ?, term = ?, class = ?, subject = ?,
+             duration_minutes = ?, questions_json = ?, source_filename = ?,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE paper_id = ?`,
+        [
+          normalizedAcademicSession,
+          normalizedTerm,
+          studentClass,
+          subject.trim(),
+          duration,
+          JSON.stringify(normalizedQuestions),
+          sourceFilename,
+          paperId,
+        ]
+      );
+    } else {
+      await runDb(
+        `INSERT INTO exam_papers
+         (paper_id, academic_session, term, class, subject, duration_minutes, questions_json, source_filename, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+         ON CONFLICT(academic_session, term, class, subject) DO UPDATE SET
+           duration_minutes = excluded.duration_minutes,
+           questions_json = excluded.questions_json,
+           source_filename = excluded.source_filename,
+           updated_at = CURRENT_TIMESTAMP`,
+        [
+          paperUniqueId,
+          normalizedAcademicSession,
+          normalizedTerm,
+          studentClass,
+          subject.trim(),
+          duration,
+          JSON.stringify(normalizedQuestions),
+          sourceFilename,
+        ]
+      );
+    }
+    await runDb("COMMIT");
+  } catch (error) {
+    try {
+      await runDb("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Exam paper save rollback failed:", rollbackError);
+    }
+    throw error;
+  }
+
+  const paper = {
+    paperId: paperUniqueId,
+    academicSession: normalizedAcademicSession,
+    term: normalizedTerm,
+    class: studentClass,
+    subject: subject.trim(),
+    durationMinutes: duration,
+    questions: normalizedQuestions,
+    sourceFilename,
+  };
+  for (const [key, cachedPaper] of examPapers) {
+    if (cachedPaper.paperId === paperUniqueId) examPapers.delete(key);
+  }
+  examPapers.set(examPaperKey(normalizedTerm, studentClass, subject, normalizedAcademicSession), paper);
+  return paper;
 }
 
 function ensureSubjectForClass(studentClass, subject, callback) {
@@ -447,7 +1370,8 @@ async function ensureCompletedExamsSchema() {
       admission_no TEXT,
       subject TEXT,
       class TEXT NOT NULL,
-      UNIQUE(admission_no, subject COLLATE NOCASE, class)
+      paper_id TEXT,
+      UNIQUE(admission_no, subject COLLATE NOCASE, class, paper_id)
     )`);
     await runDb(`
       INSERT OR IGNORE INTO completed_exams (admission_no, subject, class)
@@ -476,44 +1400,304 @@ async function ensureCompletedExamsSchema() {
   }
 }
 
-async function ensureExamPaperSelectionSchema() {
-  for (const tableName of ["active_exams", "exam_attempts"]) {
-    const columns = await allDb(`PRAGMA table_info(${tableName})`);
-    if (!columns.some((column) => column.name === "paper_file")) {
-      await runDb(`ALTER TABLE ${tableName} ADD COLUMN paper_file TEXT`);
+async function ensureActiveSessionsSchema() {
+  const columns = await allDb("PRAGMA table_info(active_sessions)");
+  const existing = new Set(columns.map((column) => column.name));
+  await runDb("BEGIN IMMEDIATE");
+  try {
+    if (!existing.has("class")) {
+      await runDb("ALTER TABLE active_sessions ADD COLUMN class TEXT");
+    }
+    if (!existing.has("status")) {
+      await runDb("ALTER TABLE active_sessions ADD COLUMN status TEXT NOT NULL DEFAULT 'active'");
+    }
+    await runDb(`
+      UPDATE active_sessions
+      SET status = 'completed'
+      WHERE EXISTS (
+        SELECT 1 FROM completed_exams
+        WHERE completed_exams.admission_no = active_sessions.admission_no
+          AND completed_exams.subject = active_sessions.subject COLLATE NOCASE
+          AND completed_exams.class = active_sessions.class
+      )
+    `);
+    await runDb("COMMIT");
+  } catch (error) {
+    try {
+      await runDb("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Active session schema rollback failed:", rollbackError);
+    }
+    throw error;
+  }
+}
+
+async function ensureAssessmentEvidenceSchema() {
+  const resultColumns = new Set(
+    (await allDb("PRAGMA table_info(results)")).map((column) => column.name)
+  );
+  const attemptColumns = new Set(
+    (await allDb("PRAGMA table_info(exam_attempts)")).map((column) => column.name)
+  );
+  const additions = [
+    ["results", resultColumns, "student_name", "TEXT"],
+    ["results", resultColumns, "answer_details", "TEXT"],
+    ["results", resultColumns, "paper_term", "TEXT"],
+    ["results", resultColumns, "paper_id", "TEXT"],
+    ["results", resultColumns, "paper_filename", "TEXT"],
+    ["results", resultColumns, "integrity_signature", "TEXT"],
+    ["exam_attempts", attemptColumns, "paper_snapshot", "TEXT"],
+    ["exam_attempts", attemptColumns, "paper_filename", "TEXT"],
+    ["exam_attempts", attemptColumns, "paper_term", "TEXT"],
+    ["exam_attempts", attemptColumns, "paper_id", "TEXT"],
+  ];
+
+  await runDb("BEGIN IMMEDIATE");
+  try {
+    for (const [table, existing, column, definition] of additions) {
+      if (!existing.has(column)) {
+        await runDb(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+      }
+    }
+    await runDb("COMMIT");
+  } catch (error) {
+    try {
+      await runDb("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Assessment evidence schema rollback failed:", rollbackError);
+    }
+    throw error;
+  }
+}
+
+async function ensureExamPapersSchema() {
+  const paperColumns = new Set(
+    (await allDb("PRAGMA table_info(exam_papers)")).map((column) => column.name)
+  );
+  const paperSchema = await getDb(
+    `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'exam_papers'`
+  );
+  const hasLegacyUniqueKey =
+    /\bUNIQUE\s*\(\s*term\s*,\s*class\s*,\s*subject\b/i.test(paperSchema?.sql || "");
+  if (!paperColumns.has("academic_session") || hasLegacyUniqueKey) {
+    const currentSession = getCurrentAcademicSession();
+    const currentYear = new Date().getFullYear();
+    const sessionExpression = paperColumns.has("academic_session")
+      ? "COALESCE(NULLIF(academic_session, ''), ?)"
+      : `CASE
+          WHEN CAST(strftime('%Y', created_at) AS INTEGER) BETWEEN ? AND ?
+            THEN CAST(strftime('%Y', created_at) AS INTEGER) || '/' ||
+                 (CAST(strftime('%Y', created_at) AS INTEGER) + 1)
+          ELSE ?
+        END`;
+    const sessionParams = paperColumns.has("academic_session")
+      ? [currentSession]
+      : [ACADEMIC_SESSION_START_YEAR, currentYear, currentSession];
+
+    await runDb("BEGIN IMMEDIATE");
+    try {
+      await runDb(`CREATE TABLE exam_papers_session_migration (
+        paper_id TEXT PRIMARY KEY,
+        academic_session TEXT NOT NULL,
+        term TEXT NOT NULL,
+        class TEXT NOT NULL,
+        subject TEXT NOT NULL COLLATE NOCASE,
+        duration_minutes INTEGER NOT NULL,
+        questions_json TEXT NOT NULL,
+        source_filename TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(academic_session, term, class, subject COLLATE NOCASE)
+      )`);
+      await runDb(
+        `INSERT INTO exam_papers_session_migration
+         (paper_id, academic_session, term, class, subject, duration_minutes,
+          questions_json, source_filename, created_at, updated_at)
+         SELECT paper_id, ${sessionExpression}, term, class, subject, duration_minutes,
+                questions_json, source_filename, created_at, updated_at
+         FROM exam_papers`,
+        sessionParams
+      );
+      await runDb("DROP TABLE exam_papers");
+      await runDb("ALTER TABLE exam_papers_session_migration RENAME TO exam_papers");
+      await runDb("COMMIT");
+    } catch (error) {
+      try {
+        await runDb("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("Academic session migration rollback failed:", rollbackError);
+      }
+      throw error;
     }
   }
 
-  await ensureLegacyPaperSessions();
-  const activeRows = await allDb(
-    `SELECT subject, class FROM active_exams
-     WHERE is_active = 1 AND (paper_file IS NULL OR paper_file = '')`
-  );
-  for (const row of activeRows) {
-    const fileName = findExamFileName(row.class, row.subject);
-    if (fileName) {
-      await runDb(
-        `UPDATE active_exams SET paper_file = ?
-         WHERE subject = ? COLLATE NOCASE AND class = ? AND is_active = 1
-           AND (paper_file IS NULL OR paper_file = '')`,
-        [fileName, row.subject, row.class]
+  const files = await fs.promises.readdir(path.join(__dirname, "data", "exams"));
+  for (const fileName of files) {
+    if (path.extname(fileName).toLocaleLowerCase() !== ".json") continue;
+    const basename = path.basename(fileName, ".json");
+    const classMatch = basename.match(/(?:^|_)(JSS|SSS)[ _]?([1-3])(?:_|$)/i);
+    if (!classMatch) continue;
+    const studentClass = `${classMatch[1].toUpperCase()}${classMatch[2]}`;
+    const term = examTermFromFilename(fileName);
+    const classEnd = classMatch.index + classMatch[0].length;
+    const subject = basename.slice(classEnd).replace(/_/g, " ").trim();
+    if (!term || !subject) continue;
+
+    const exists = await getDb(
+      `SELECT 1 FROM exam_papers
+       WHERE term = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+      [term, studentClass, subject]
+    );
+    if (exists) continue;
+
+    try {
+      const examData = JSON.parse(
+        await fs.promises.readFile(path.join(__dirname, "data", "exams", fileName), "utf8")
       );
+      await saveExamPaper({
+        term,
+        studentClass,
+        subject,
+        duration: Number(examData.duration || 40),
+        questions: examData.questions,
+      });
+    } catch (error) {
+      console.error(`Legacy exam paper ${fileName} was not imported into the database:`, error);
     }
   }
-  const attempts = await allDb(
-    `SELECT admission_no, class, subject FROM exam_attempts
-     WHERE paper_file IS NULL OR paper_file = ''`
+
+  const papers = await allDb(
+    `SELECT paper_id, academic_session, term, class, subject, duration_minutes, questions_json, source_filename
+     FROM exam_papers`
   );
-  for (const attempt of attempts) {
-    const fileName = findExamFileName(attempt.class, attempt.subject);
-    if (fileName) {
-      await runDb(
-        `UPDATE exam_attempts SET paper_file = ?
-         WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE
-           AND (paper_file IS NULL OR paper_file = '')`,
-        [fileName, attempt.admission_no, attempt.class, attempt.subject]
-      );
+  examPapers.clear();
+  for (const row of papers) {
+    let questions;
+    try {
+      questions = JSON.parse(row.questions_json);
+    } catch (error) {
+      throw new Error(`Exam paper ${row.paper_id} contains invalid question JSON: ${error.message}`);
     }
+    if (!Array.isArray(questions) || !questions.length) {
+      throw new Error(`Exam paper ${row.paper_id} does not contain any questions.`);
+    }
+    examPapers.set(examPaperKey(row.term, row.class, row.subject, row.academic_session), {
+      paperId: row.paper_id,
+      academicSession: row.academic_session,
+      term: row.term,
+      class: row.class,
+      subject: row.subject,
+      durationMinutes: row.duration_minutes,
+      questions,
+      sourceFilename: row.source_filename,
+    });
+  }
+
+  const activeColumns = new Set(
+    (await allDb("PRAGMA table_info(active_exams)")).map((column) => column.name)
+  );
+  if (!activeColumns.has("paper_id")) {
+    await runDb("ALTER TABLE active_exams ADD COLUMN paper_id TEXT");
+  }
+  await runDb(`
+    UPDATE active_exams
+    SET paper_id = (
+      SELECT paper_id FROM exam_papers
+      WHERE exam_papers.class = active_exams.class
+        AND exam_papers.subject = active_exams.subject COLLATE NOCASE
+      ORDER BY CASE term
+        WHEN 'First_term' THEN 1 WHEN 'Second_term' THEN 2 WHEN 'Third_term' THEN 3 ELSE 4 END
+      LIMIT 1
+    )
+    WHERE paper_id IS NULL
+  `);
+}
+
+async function ensureTermAwareExamSchema() {
+  const completedSchema = await getDb(
+    `SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'completed_exams'`
+  );
+  const needsCompletionMigration = !/\bpaper_id\b/i.test(completedSchema?.sql || "");
+
+  await runDb("BEGIN IMMEDIATE");
+  try {
+    await runDb(`
+      UPDATE results
+      SET paper_id = (
+        SELECT paper_id FROM exam_papers
+        WHERE exam_papers.class = results.class
+          AND exam_papers.subject = results.subject COLLATE NOCASE
+          AND (
+            exam_papers.source_filename = results.paper_filename
+            OR lower(exam_papers.term) =
+               lower(replace(replace(COALESCE(results.paper_term, ''), ' ', '_'), '-', '_'))
+          )
+        ORDER BY CASE exam_papers.term
+          WHEN 'First_term' THEN 1 WHEN 'Second_term' THEN 2 WHEN 'Third_term' THEN 3 ELSE 4 END
+        LIMIT 1
+      )
+      WHERE paper_id IS NULL
+    `);
+    await runDb(`
+      UPDATE exam_attempts
+      SET paper_id = (
+        SELECT paper_id FROM exam_papers
+        WHERE exam_papers.class = exam_attempts.class
+          AND exam_papers.subject = exam_attempts.subject COLLATE NOCASE
+          AND (
+            exam_papers.source_filename = exam_attempts.paper_filename
+            OR lower(exam_papers.term) =
+               lower(replace(replace(COALESCE(exam_attempts.paper_term, ''), ' ', '_'), '-', '_'))
+          )
+        ORDER BY CASE exam_papers.term
+          WHEN 'First_term' THEN 1 WHEN 'Second_term' THEN 2 WHEN 'Third_term' THEN 3 ELSE 4 END
+        LIMIT 1
+      )
+      WHERE paper_id IS NULL
+    `);
+    if (needsCompletionMigration) {
+      await runDb("ALTER TABLE completed_exams RENAME TO completed_exams_legacy");
+      await runDb(`CREATE TABLE completed_exams (
+        admission_no TEXT,
+        subject TEXT,
+        class TEXT NOT NULL,
+        paper_id TEXT,
+        UNIQUE(admission_no, subject COLLATE NOCASE, class, paper_id)
+      )`);
+      await runDb(`
+        INSERT OR IGNORE INTO completed_exams (admission_no, subject, class, paper_id)
+        SELECT legacy.admission_no,
+               legacy.subject,
+               legacy.class,
+               (SELECT results.paper_id FROM results
+                WHERE results.admission_no = legacy.admission_no
+                  AND results.subject = legacy.subject COLLATE NOCASE
+                  AND results.class = legacy.class
+                ORDER BY results.id DESC LIMIT 1)
+        FROM completed_exams_legacy AS legacy
+      `);
+      await runDb("DROP TABLE completed_exams_legacy");
+    }
+    await runDb(`
+      UPDATE completed_exams
+      SET paper_id = (
+        SELECT results.paper_id FROM results
+        WHERE results.admission_no = completed_exams.admission_no
+          AND results.subject = completed_exams.subject COLLATE NOCASE
+          AND results.class = completed_exams.class
+          AND results.paper_id IS NOT NULL
+        ORDER BY results.id DESC LIMIT 1
+      )
+      WHERE paper_id IS NULL
+    `);
+    await runDb("COMMIT");
+  } catch (error) {
+    try {
+      await runDb("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Term-aware examination migration rollback failed:", rollbackError);
+    }
+    throw error;
   }
 }
 
@@ -563,13 +1747,26 @@ function logStaffChangeResponse(res, actorId, targetId, action, successMessage) 
   });
 }
 ["data/exams", "public/exam_images"].forEach((dir) => {
-  const directory = path.join(__dirname, dir);
-  if (!fs.existsSync(directory)) fs.mkdirSync(directory, { recursive: true });
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
 });
 
 // --- 2. CONFIG ---
 app.set("view engine", "ejs");
 app.use(express.static("public"));
+app.use(
+  "/vendor/mathjs",
+  express.static(path.join(__dirname, "node_modules", "mathjs", "lib", "browser"), {
+    index: false,
+    fallthrough: false,
+  })
+);
+app.use(
+  "/vendor/xlsx",
+  express.static(path.join(__dirname, "node_modules", "xlsx", "dist"), {
+    index: false,
+    fallthrough: false,
+  })
+);
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ extended: true, limit: "50mb" }));
 const SUPERADMIN_SESSION_MAX_AGE = 10 * 365 * 24 * 60 * 60 * 1000;
@@ -674,6 +1871,35 @@ const upload = multer({
   },
 });
 
+const jsonImportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const extension = path.extname(file.originalname).toLowerCase();
+    if (![".json", ".zip"].includes(extension)) {
+      return cb(new Error("Choose a .json or .zip file."));
+    }
+    cb(null, true);
+  },
+});
+
+const excelImportUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 25 * 1024 * 1024, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const extension = path.extname(file.originalname).toLowerCase();
+    if (![".xlsx", ".zip"].includes(extension)) {
+      return cb(new Error("Choose an .xlsx workbook or a ZIP containing it and images."));
+    }
+    cb(null, true);
+  },
+});
+
+const scorecardUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 10 * 1024 * 1024 },
+});
+
 // --- 3. TEACHER/ADMIN ROUTES ---
 app.get("/teacher", (req, res) => res.render("teacher_login", { error: null }));
 
@@ -763,12 +1989,1250 @@ app.post("/teacher-login", (req, res) => {
 });
 
 app.get("/setter", requireStaffPage, (req, res) => {
+  res.render("new-setter", {
+    user: req.session.teacher,
+    bulkMode: req.session.teacher.role === "superadmin" && req.query.mode === "bulk",
+    academicSessions: getAcademicSessions(),
+    currentAcademicSession: getCurrentAcademicSession(),
+  });
+});
+
+app.get("/setter/legacy", requireStaffPage, (req, res) => {
   res.render("setter", {
     user: req.session.teacher,
     bulkMode: req.session.teacher.role === "superadmin" && req.query.mode === "bulk",
     academicSessions: getAcademicSessions(),
     currentAcademicSession: getCurrentAcademicSession(),
   });
+});
+
+app.get("/setter/new", requireStaffPage, (req, res) => {
+  res.render("new-setter", {
+    user: req.session.teacher,
+    academicSessions: getAcademicSessions(),
+    currentAcademicSession: getCurrentAcademicSession(),
+  });
+});
+
+app.get("/setter/new/api/json/template", requireStaff, (req, res) => {
+  const template = {
+    schemaVersion: 1,
+    questions: [
+      {
+        text: "Example: Which organelle is responsible for aerobic respiration?",
+        options: ["Ribosome", "Mitochondrion", "Golgi apparatus", "Lysosome"],
+        correct: 1,
+        image: null,
+      },
+    ],
+  };
+  res.set({
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Disposition": 'attachment; filename="anoda-cbt-question-template.json"',
+  });
+  return res.send(JSON.stringify(template, null, 2));
+});
+
+app.post(
+  "/setter/new/api/json/preview",
+  requireStaff,
+  jsonImportUpload.single("importFile"),
+  async (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "Choose a JSON or ZIP file." });
+    }
+    const staff = req.session.teacher;
+    const extension = path.extname(req.file.originalname).toLowerCase();
+    let jsonText;
+    const extractedAssets = [];
+    const errors = [];
+
+    try {
+      if (extension === ".json") {
+        jsonText = req.file.buffer.toString("utf8");
+      } else {
+        const zip = await JSZip.loadAsync(req.file.buffer);
+        const jsonNames = Object.keys(zip.files).filter((name) =>
+          !zip.files[name].dir &&
+          path.extname(name).toLowerCase() === ".json"
+        );
+        if (jsonNames.length !== 1) {
+          throw new Error(`ZIP must contain exactly one JSON file; found ${jsonNames.length}.`);
+        }
+        jsonText = await zip.files[jsonNames[0]].async("string");
+
+        const imageEntries = Object.entries(zip.files).filter(([name, entry]) =>
+          !entry.dir &&
+          [".jpg", ".jpeg", ".png", ".webp"].includes(path.extname(name).toLowerCase())
+        );
+        if (imageEntries.length > 200) {
+          throw new Error("ZIP contains more than 200 images.");
+        }
+        for (const [entryName, entry] of imageEntries) {
+          const data = await entry.async("nodebuffer");
+          if (data.length > 5 * 1024 * 1024) {
+            errors.push(`${entryName}: image exceeds 5 MB.`);
+            continue;
+          }
+          const extensionName = path.extname(entryName).toLowerCase();
+          const baseName = path.basename(entryName).replace(/[^A-Za-z0-9._-]/g, "_");
+          const storedName = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${baseName}`;
+          fs.writeFileSync(path.join(__dirname, "public", "exam_images", storedName), data);
+          await runDb(
+            `INSERT INTO new_setter_assets
+             (owner_staff_id, filename, stored_name, mime_type, file_size)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+              staff.id,
+              baseName,
+              storedName,
+              extensionName === ".png" ? "image/png" :
+                extensionName === ".jpg" || extensionName === ".jpeg" ? "image/jpeg" : "image/webp",
+              data.length,
+            ]
+          );
+          extractedAssets.push({ filename: baseName, storedName });
+        }
+      }
+
+      let payload;
+      try {
+        payload = JSON.parse(jsonText);
+      } catch (error) {
+        throw new Error(`Invalid JSON: ${error.message}`);
+      }
+      if (!payload || typeof payload !== "object") {
+        throw new Error("JSON must contain an object.");
+      }
+      if (payload.schemaVersion !== undefined && Number(payload.schemaVersion) !== 1) {
+        throw new Error("Unsupported JSON schemaVersion. Supported version: 1.");
+      }
+      if (!Array.isArray(payload.questions)) {
+        throw new Error("JSON must contain a questions array.");
+      }
+      if (!payload.questions.length || payload.questions.length > 500) {
+        throw new Error("JSON must contain between 1 and 500 questions.");
+      }
+
+      const validQuestions = [];
+      payload.questions.forEach((question, index) => {
+        const rowNumber = index + 1;
+        const text = typeof question?.text === "string" ? question.text.trim() : "";
+        const options = Array.isArray(question?.options)
+          ? question.options.map((option) => typeof option === "string" ? option.trim() : "")
+          : [];
+        const correct = Number(question?.correct);
+        const imageName = typeof question?.image === "string" ? path.basename(question.image.trim()) : "";
+        if (!text) errors.push(`Question ${rowNumber}: missing question text.`);
+        if (options.length !== 4 || options.some((option) => !option)) {
+          errors.push(`Question ${rowNumber}: exactly four non-empty options are required.`);
+        }
+        if (!Number.isSafeInteger(correct) || correct < 0 || correct > 3) {
+          errors.push(`Question ${rowNumber}: correct must be 0, 1, 2, or 3.`);
+        }
+        if (imageName && !extractedAssets.some((asset) => asset.filename === imageName)) {
+          errors.push(`Question ${rowNumber}: image "${imageName}" was not found in the ZIP.`);
+        }
+        if (text && options.length === 4 && options.every(Boolean) &&
+            Number.isSafeInteger(correct) && correct >= 0 && correct <= 3 &&
+            (!imageName || extractedAssets.some((asset) => asset.filename === imageName))) {
+          const asset = extractedAssets.find((item) => item.filename === imageName);
+          validQuestions.push({
+            text,
+            options: options.map((optionText) => ({ text: optionText, image: "" })),
+            correct,
+            image: asset?.storedName || "",
+          });
+        }
+      });
+
+      await runDb(
+        `INSERT INTO new_setter_import_jobs
+         (operator_staff_id, import_type, source_name, status, valid_count,
+          invalid_count, error_report, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        [
+          staff.id,
+          extension === ".zip" ? "json-zip" : "json",
+          req.file.originalname,
+          errors.length ? "preview-with-errors" : "previewed",
+          validQuestions.length,
+          errors.length,
+          errors.length ? errors.join("\n") : null,
+        ]
+      );
+      return res.json({
+        success: true,
+        questions: validQuestions,
+        validCount: validQuestions.length,
+        invalidCount: errors.length,
+        errors,
+      });
+    } catch (error) {
+      await runDb(
+        `INSERT INTO new_setter_import_jobs
+         (operator_staff_id, import_type, source_name, status, valid_count,
+          invalid_count, error_report, completed_at)
+         VALUES (?, ?, ?, 'failed', 0, 1, ?, CURRENT_TIMESTAMP)`,
+        [staff.id, extension === ".zip" ? "json-zip" : "json", req.file.originalname, error.message]
+      ).catch(() => {});
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
+app.get("/setter/new/api/excel/template", requireStaff, async (req, res) => {
+  try {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Anoda CBT";
+    const sheet = workbook.addWorksheet("Questions");
+    sheet.columns = [
+      { header: "Question", key: "question", width: 55 },
+      { header: "Option A", key: "optionA", width: 24 },
+      { header: "Option B", key: "optionB", width: 24 },
+      { header: "Option C", key: "optionC", width: 24 },
+      { header: "Option D", key: "optionD", width: 24 },
+      { header: "Correct", key: "correct", width: 12 },
+      { header: "Image Filename", key: "image", width: 24 },
+    ];
+    sheet.addRow({
+      question: "Example: Which organelle is responsible for aerobic respiration?",
+      optionA: "Ribosome",
+      optionB: "Mitochondrion",
+      optionC: "Golgi apparatus",
+      optionD: "Lysosome",
+      correct: "B",
+      image: "",
+    });
+    sheet.getRow(1).font = { bold: true };
+    sheet.views = [{ state: "frozen", ySplit: 1 }];
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.set({
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": 'attachment; filename="anoda-cbt-excel-template.xlsx"',
+    });
+    return res.send(Buffer.from(buffer));
+  } catch (error) {
+    console.error("Excel template creation failed:", error);
+    return res.status(500).json({ success: false, message: "The Excel template could not be created." });
+  }
+});
+
+app.post(
+  "/setter/new/api/excel/preview",
+  requireStaff,
+  excelImportUpload.single("importFile"),
+  async (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "Choose an XLSX workbook or ZIP file." });
+    }
+    const staff = req.session.teacher;
+    const extension = path.extname(req.file.originalname).toLowerCase();
+    let workbookBuffer = req.file.buffer;
+    const extractedAssets = [];
+    const errors = [];
+
+    try {
+      if (extension === ".zip") {
+        const zip = await JSZip.loadAsync(req.file.buffer);
+        const workbookNames = Object.keys(zip.files).filter((name) =>
+          !zip.files[name].dir &&
+          path.extname(name).toLowerCase() === ".xlsx"
+        );
+        if (workbookNames.length !== 1) {
+          throw new Error(`ZIP must contain exactly one XLSX workbook; found ${workbookNames.length}.`);
+        }
+        workbookBuffer = await zip.files[workbookNames[0]].async("nodebuffer");
+
+        const imageEntries = Object.entries(zip.files).filter(([name, entry]) =>
+          !entry.dir &&
+          [".jpg", ".jpeg", ".png", ".webp"].includes(path.extname(name).toLowerCase())
+        );
+        if (imageEntries.length > 200) throw new Error("ZIP contains more than 200 images.");
+        for (const [entryName, entry] of imageEntries) {
+          const data = await entry.async("nodebuffer");
+          if (data.length > 5 * 1024 * 1024) {
+            errors.push(`${entryName}: image exceeds 5 MB.`);
+            continue;
+          }
+          const imageExtension = path.extname(entryName).toLowerCase();
+          const baseName = path.basename(entryName).replace(/[^A-Za-z0-9._-]/g, "_");
+          const storedName = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}-${baseName}`;
+          fs.writeFileSync(path.join(__dirname, "public", "exam_images", storedName), data);
+          await runDb(
+            `INSERT INTO new_setter_assets
+             (owner_staff_id, filename, stored_name, mime_type, file_size)
+             VALUES (?, ?, ?, ?, ?)`,
+            [
+              staff.id,
+              baseName,
+              storedName,
+              imageExtension === ".png" ? "image/png" :
+                imageExtension === ".jpg" || imageExtension === ".jpeg" ? "image/jpeg" : "image/webp",
+              data.length,
+            ]
+          );
+          extractedAssets.push({ filename: baseName, storedName });
+        }
+      }
+
+      let workbook;
+      try {
+        workbook = XLSX.read(workbookBuffer, { type: "buffer" });
+      } catch (error) {
+        throw new Error(`Invalid XLSX workbook: ${error.message}`);
+      }
+      if (!workbook.SheetNames.length) throw new Error("The workbook has no worksheets.");
+
+      const validQuestions = [];
+      for (const sheetName of workbook.SheetNames) {
+        const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+          defval: "",
+          raw: true,
+        });
+        if (!rows.length) continue;
+        const normalizedHeaders = Object.keys(rows[0]).map((header) => header.trim().toLowerCase());
+        const requiredHeaders = ["question", "option a", "option b", "option c", "option d", "correct"];
+        const missingHeaders = requiredHeaders.filter((header) => !normalizedHeaders.includes(header));
+        if (missingHeaders.length) {
+          errors.push(`Worksheet "${sheetName}": missing columns ${missingHeaders.join(", ")}.`);
+          continue;
+        }
+
+        rows.forEach((row, index) => {
+          if (Object.values(row).every((value) => String(value ?? "").trim() === "")) return;
+          const rowNumber = index + 2;
+          const values = Object.fromEntries(
+            Object.entries(row).map(([key, value]) => [key.trim().toLowerCase(), value])
+          );
+          const text = String(values.question ?? "").trim();
+          const options = [
+            String(values["option a"] ?? "").trim(),
+            String(values["option b"] ?? "").trim(),
+            String(values["option c"] ?? "").trim(),
+            String(values["option d"] ?? "").trim(),
+          ];
+          const correctValue = String(values.correct ?? "").trim().toUpperCase();
+          const correctLetters = { A: 0, B: 1, C: 2, D: 3 };
+          let correct = /^[0-3]$/.test(correctValue) ? Number(correctValue) : correctLetters[correctValue];
+          const imageName = String(values["image filename"] ?? "").trim();
+
+          if (!text) errors.push(`Worksheet "${sheetName}", row ${rowNumber}: missing question.`);
+          if (options.some((option) => !option)) {
+            errors.push(`Worksheet "${sheetName}", row ${rowNumber}: all four options are required.`);
+          }
+          if (!Number.isSafeInteger(correct) || correct < 0 || correct > 3) {
+            errors.push(`Worksheet "${sheetName}", row ${rowNumber}: correct must be A, B, C, D, 0, 1, 2, or 3.`);
+          }
+
+          let image = "";
+          if (imageName) {
+            const basename = path.basename(imageName);
+            const asset = extractedAssets.find((item) => item.filename === basename);
+            const existingPath = path.join(__dirname, "public", "exam_images", basename);
+            if (asset) {
+              image = asset.storedName;
+            } else if (fs.existsSync(existingPath)) {
+              image = basename;
+            } else {
+              errors.push(`Worksheet "${sheetName}", row ${rowNumber}: image "${basename}" was not found.`);
+            }
+          }
+
+          if (text && options.every(Boolean) &&
+              Number.isSafeInteger(correct) && correct >= 0 && correct <= 3 &&
+              (!imageName || image)) {
+            validQuestions.push({
+              text,
+              options: options.map((optionText) => ({ text: optionText, image: "" })),
+              correct,
+              image,
+            });
+          }
+        });
+      }
+
+      await runDb(
+        `INSERT INTO new_setter_import_jobs
+         (operator_staff_id, import_type, source_name, status, valid_count,
+          invalid_count, error_report, completed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`,
+        [
+          staff.id,
+          extension === ".zip" ? "excel-zip" : "excel",
+          req.file.originalname,
+          errors.length ? "preview-with-errors" : "previewed",
+          validQuestions.length,
+          errors.length,
+          errors.length ? errors.join("\n") : null,
+        ]
+      );
+      return res.json({
+        success: true,
+        questions: validQuestions,
+        validCount: validQuestions.length,
+        invalidCount: errors.length,
+        errors,
+      });
+    } catch (error) {
+      await runDb(
+        `INSERT INTO new_setter_import_jobs
+         (operator_staff_id, import_type, source_name, status, valid_count,
+          invalid_count, error_report, completed_at)
+         VALUES (?, ?, ?, 'failed', 0, 1, ?, CURRENT_TIMESTAMP)`,
+        [staff.id, extension === ".zip" ? "excel-zip" : "excel", req.file.originalname, error.message]
+      ).catch(() => {});
+      return res.status(400).json({ success: false, message: error.message });
+    }
+  }
+);
+
+app.post("/setter/new/api/publish", requireStaff, async (req, res) => {
+  try {
+    const questionsAvailable = Array.isArray(req.body.questions) ? req.body.questions : [];
+    const questionsPerStudent = Number(req.body.questionsPerStudent);
+    const totalMark = Number(req.body.totalMark);
+    if (!questionsAvailable.length || questionsAvailable.length > 500) {
+      return res.status(400).json({ success: false, message: "Add between 1 and 500 valid questions." });
+    }
+    if (!Number.isSafeInteger(questionsPerStudent) ||
+        questionsPerStudent < 1 ||
+        questionsPerStudent > questionsAvailable.length) {
+      return res.status(400).json({
+        success: false,
+        message: `Questions per student must be between 1 and ${questionsAvailable.length}.`,
+      });
+    }
+    const totalCents = Math.round(totalMark * 100);
+    if (!Number.isFinite(totalMark) || totalMark <= 0 || totalMark > 60 ||
+        totalCents % questionsPerStudent !== 0) {
+      return res.status(400).json({
+        success: false,
+        code: "MARK_NOT_DIVISIBLE",
+        message: "The total mark must be from 0.01 to 60 and divide exactly among the questions.",
+      });
+    }
+
+    const marksPerQuestion = (totalCents / questionsPerStudent) / 100;
+    const normalized = questionsAvailable.map((question, index) => {
+      const text = typeof question?.text === "string" ? question.text.trim() : "";
+      const options = Array.isArray(question?.options)
+        ? question.options.map((option) => typeof option?.text === "string"
+            ? option.text.trim()
+            : String(option || "").trim())
+        : [];
+      const correct = Number(question?.correct);
+      if (!text || options.length !== 4 || options.some((option) => !option) ||
+          !Number.isSafeInteger(correct) || correct < 0 || correct > 3) {
+        throw new Error(`Question ${index + 1} is incomplete.`);
+      }
+      return {
+        questionId: crypto.randomUUID(),
+        text,
+        options,
+        correct,
+        marks: marksPerQuestion,
+        image: typeof question.image === "string" ? question.image.trim() : "",
+      };
+    });
+
+    const academicSession = String(req.body.academicSession || "").trim();
+    const term = String(req.body.term || "").trim();
+    const studentClass = String(req.body.className || "").trim();
+    const subject = String(req.body.subject || "").trim();
+    const duration = Number(req.body.duration);
+    const paper = await persistExamPaperWithSubjectCheck({
+      academicSession,
+      term,
+      studentClass,
+      subject,
+      duration,
+      questions: normalized,
+    });
+
+    await runDb(`DELETE FROM exam_question_rules WHERE paper_id = ?`, [paper.paperId]);
+    await runDb(
+      `INSERT INTO exam_question_rules
+       (paper_id, bank_id, question_count, shuffle_questions, shuffle_options, topic_quotas, difficulty_rules)
+       VALUES (?, NULL, ?, ?, ?, '{}', '{}')`,
+      [
+        paper.paperId,
+        questionsPerStudent,
+        req.body.shuffleQuestions ? 1 : 0,
+        req.body.shuffleOptions ? 1 : 0,
+      ]
+    );
+    await runDb(
+      `INSERT INTO active_exams (subject, class, is_active, paper_id)
+       VALUES (?, ?, 0, ?)
+       ON CONFLICT(subject, class) DO UPDATE SET
+         is_active = 0,
+         paper_id = excluded.paper_id`,
+      [subject, studentClass, paper.paperId]
+    );
+    if (Number.isSafeInteger(Number(req.body.draftId))) {
+      await runDb(
+        `UPDATE new_setter_drafts
+         SET status = 'published', updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [Number(req.body.draftId)]
+      );
+    }
+
+    return res.status(201).json({
+      success: true,
+      paperId: paper.paperId,
+      questionsAvailable: normalized.length,
+      questionsPerStudent,
+      totalMark,
+      marksPerQuestion,
+    });
+  } catch (error) {
+    console.error("Fresh setter paper publication failed:", error);
+    return res.status(error.status || 400).json({
+      success: false,
+      message: error.message || "The examination could not be published.",
+    });
+  }
+});
+
+app.post("/setter/new/api/configuration/validate", requireStaff, (req, res) => {
+  const questionsAvailable = Number(req.body.questionsAvailable);
+  const questionsPerStudent = Number(req.body.questionsPerStudent);
+  const totalMark = Number(req.body.totalMark);
+  const randomize = req.body.randomize === true || req.body.randomize === "yes";
+  const shuffleQuestions = randomize &&
+    (req.body.shuffleQuestions === true || req.body.shuffleQuestions === "yes");
+  const shuffleOptions = randomize &&
+    (req.body.shuffleOptions === true || req.body.shuffleOptions === "yes");
+  try {
+    const configuration = validateNewSetterConfiguration(
+      questionsAvailable,
+      questionsPerStudent,
+      totalMark
+    );
+    return res.json({
+      success: true,
+      ...configuration,
+      randomize,
+      shuffleQuestions,
+      shuffleOptions,
+    });
+  } catch (error) {
+    return res.status(400).json({
+      success: false,
+      code: "MARK_NOT_DIVISIBLE",
+      message: error.message,
+    });
+  }
+});
+
+app.post("/setter/new/api/drafts", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const metadata = req.body.metadata || {};
+    const defaultTitle = [
+      String(metadata.subject || "").trim(),
+      String(metadata.className || "").trim(),
+      String(metadata.term || "").trim(),
+      String(metadata.academicSession || "").trim(),
+    ].filter(Boolean).join("_").replace(/\s+/g, "_") || "Untitled examination draft";
+    const draftTitle = String(metadata.title || "").trim() || defaultTitle;
+    metadata.title = draftTitle;
+    const snapshot = JSON.stringify({
+      settingMethod: ["manual", "json", "excel"].includes(req.body.settingMethod)
+        ? req.body.settingMethod
+        : "manual",
+      metadata,
+      configuration: req.body.configuration || {},
+      questions: Array.isArray(req.body.questions) ? req.body.questions : [],
+      assets: Array.isArray(req.body.assets) ? req.body.assets : [],
+    });
+    const created = await runDb(
+      `INSERT INTO new_setter_drafts
+       (owner_staff_id, setting_method, metadata_json, configuration_json, questions_json,
+        asset_manifest_json, status, revision_no, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, 'draft', 1, ?)`,
+      [
+        staff.id,
+        JSON.parse(snapshot).settingMethod,
+        JSON.stringify(metadata),
+        JSON.stringify(req.body.configuration || {}),
+        JSON.stringify(Array.isArray(req.body.questions) ? req.body.questions : []),
+        JSON.stringify(Array.isArray(req.body.assets) ? req.body.assets : []),
+        staff.id,
+      ]
+    );
+    await runDb(
+      `INSERT INTO new_setter_draft_revisions
+       (draft_id, revision_no, snapshot_json, changed_by, change_reason)
+       VALUES (?, 1, ?, ?, 'Draft created')`,
+      [created.lastID, snapshot, staff.id]
+    );
+    await runDb(
+      `INSERT OR IGNORE INTO new_setter_draft_collaborators
+       (draft_id, staff_id, access_level, last_opened_at, last_saved_at)
+       VALUES (?, ?, 'owner', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+      [created.lastID, staff.id]
+    );
+    return res.status(201).json({ success: true, draftId: created.lastID, revisionNo: 1 });
+  } catch (error) {
+    console.error("Fresh setter draft creation failed:", error);
+    return res.status(500).json({ success: false, message: "The draft could not be created." });
+  }
+});
+
+app.get("/setter/new/api/drafts", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const drafts = await allDb(
+      `SELECT d.*, s.full_name, s.username
+       FROM new_setter_drafts d
+       LEFT JOIN staff s ON s.id = d.owner_staff_id
+       WHERE d.status != 'archived'
+       ORDER BY d.updated_at DESC`
+    );
+    return res.json({ success: true, drafts });
+  } catch (error) {
+    console.error("Fresh setter draft list failed:", error);
+    return res.status(500).json({ success: false, message: "Drafts could not be loaded." });
+  }
+});
+
+app.get("/setter/new/api/drafts/:draftId", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const draftId = Number(req.params.draftId);
+  try {
+    const draft = await getDb(`SELECT * FROM new_setter_drafts WHERE id = ?`, [draftId]);
+    if (!draft) return res.status(404).json({ success: false, message: "Draft not found." });
+    const collaborator = await getDb(
+      `SELECT 1 FROM new_setter_draft_collaborators WHERE draft_id = ? AND staff_id = ?`,
+      [draftId, staff.id]
+    );
+    await runDb(
+      `INSERT INTO new_setter_draft_collaborators
+       (draft_id, staff_id, access_level, last_opened_at)
+       VALUES (?, ?, 'edit', CURRENT_TIMESTAMP)
+       ON CONFLICT(draft_id, staff_id) DO UPDATE SET last_opened_at = CURRENT_TIMESTAMP`,
+      [draftId, staff.id]
+    );
+    let questions;
+    try {
+      questions = JSON.parse(draft.questions_json || "[]");
+    } catch (_) {
+      questions = [];
+    }
+    let configuration;
+    try {
+      configuration = JSON.parse(draft.configuration_json || "{}");
+    } catch (_) {
+      configuration = {};
+    }
+    let metadata;
+    try {
+      metadata = JSON.parse(draft.metadata_json || "{}");
+    } catch (_) {
+      metadata = {};
+    }
+    let assets;
+    try {
+      assets = JSON.parse(draft.asset_manifest_json || "[]");
+    } catch (_) {
+      assets = [];
+    }
+    return res.json({
+      success: true,
+      draft,
+      snapshot: { settingMethod: draft.setting_method, metadata, configuration, questions, assets },
+    });
+  } catch (error) {
+    console.error("Fresh setter draft load failed:", error);
+    return res.status(500).json({ success: false, message: "The draft could not be loaded." });
+  }
+});
+
+app.put("/setter/new/api/drafts/:draftId", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const draftId = Number(req.params.draftId);
+  const requestedRevision = Number(req.body.revisionNo);
+  try {
+    await runDb("BEGIN IMMEDIATE");
+    const draft = await getDb(`SELECT * FROM new_setter_drafts WHERE id = ?`, [draftId]);
+    if (!draft) {
+      await runDb("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Draft not found." });
+    }
+    const collaborator = await getDb(
+      `SELECT 1 FROM new_setter_draft_collaborators WHERE draft_id = ? AND staff_id = ?`,
+      [draftId, staff.id]
+    );
+    if (!Number.isSafeInteger(requestedRevision) || requestedRevision !== draft.revision_no) {
+      await runDb("ROLLBACK");
+      return res.status(409).json({
+        success: false,
+        code: "REVISION_CONFLICT",
+        revisionNo: draft.revision_no,
+        message: `This draft changed to revision ${draft.revision_no}. Reload it before saving.`,
+      });
+    }
+
+    const settingMethod = ["manual", "json", "excel"].includes(req.body.settingMethod)
+      ? req.body.settingMethod
+      : "manual";
+    const snapshot = JSON.stringify({
+      settingMethod,
+      metadata: req.body.metadata || {},
+      configuration: req.body.configuration || {},
+      questions: Array.isArray(req.body.questions) ? req.body.questions : [],
+      assets: Array.isArray(req.body.assets) ? req.body.assets : [],
+    });
+    const nextRevision = draft.revision_no + 1;
+    await runDb(
+      `UPDATE new_setter_drafts
+       SET setting_method = ?, metadata_json = ?, configuration_json = ?, questions_json = ?,
+           asset_manifest_json = ?, revision_no = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ?
+       WHERE id = ?`,
+      [
+        settingMethod,
+        JSON.stringify(req.body.metadata || {}),
+        JSON.stringify(req.body.configuration || {}),
+        JSON.stringify(Array.isArray(req.body.questions) ? req.body.questions : []),
+        JSON.stringify(Array.isArray(req.body.assets) ? req.body.assets : []),
+        nextRevision,
+        staff.id,
+        draftId,
+      ]
+    );
+    await runDb(
+      `INSERT INTO new_setter_draft_revisions
+       (draft_id, revision_no, snapshot_json, changed_by, change_reason)
+       VALUES (?, ?, ?, ?, ?)`,
+      [draftId, nextRevision, snapshot, staff.id, req.body.changeReason || "Autosave"]
+    );
+    await runDb(
+      `INSERT INTO new_setter_draft_collaborators
+       (draft_id, staff_id, access_level, last_saved_at)
+       VALUES (?, ?, 'edit', CURRENT_TIMESTAMP)
+       ON CONFLICT(draft_id, staff_id) DO UPDATE SET last_saved_at = CURRENT_TIMESTAMP`,
+      [draftId, staff.id]
+    );
+    await runDb("COMMIT");
+    return res.json({ success: true, revisionNo: nextRevision });
+  } catch (error) {
+    try { await runDb("ROLLBACK"); } catch (_) {}
+    console.error("Fresh setter draft save failed:", error);
+    return res.status(500).json({ success: false, message: "The draft could not be saved." });
+  }
+});
+
+app.post("/setter/new/api/validate", requireStaff, async (req, res) => {
+  try {
+    const questions = Array.isArray(req.body.questions) ? req.body.questions : [];
+    if (!questions.length || questions.length > 500) {
+      return res.status(400).json({
+        valid: false,
+        message: "Add between 1 and 500 questions.",
+      });
+    }
+
+    const normalized = questions.map((question, index) => {
+      const text = typeof question?.text === "string" ? question.text.trim() : "";
+      const options = Array.isArray(question?.options)
+        ? question.options.map((option) => typeof option?.text === "string"
+            ? option.text.trim()
+            : "")
+        : [];
+      const correct = Number(question?.correct);
+      if (!text) throw new Error(`Question ${index + 1} needs question text.`);
+      if (options.length !== 4 || options.some((option) => !option)) {
+        throw new Error(`Question ${index + 1} needs all four answer options.`);
+      }
+      if (!Number.isSafeInteger(correct) || correct < 0 || correct > 3) {
+        throw new Error(`Question ${index + 1} needs a valid correct answer.`);
+      }
+      return {
+        text,
+        options,
+        correct,
+        image: typeof question.image === "string" ? question.image.trim() : "",
+      };
+    });
+
+    return res.json({ valid: true, questions: normalized });
+  } catch (error) {
+    return res.status(400).json({ valid: false, message: error.message });
+  }
+});
+
+app.post("/setter/api/import-jobs", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const importType = ["excel-bank", "excel-paper", "json-bank", "json-paper"].includes(req.body.importType)
+      ? req.body.importType
+      : "excel-paper";
+    const counts = {
+      validCount: Math.max(0, Number(req.body.validCount || 0)),
+      invalidCount: Math.max(0, Number(req.body.invalidCount || 0)),
+      duplicateCount: Math.max(0, Number(req.body.duplicateCount || 0)),
+      skippedCount: Math.max(0, Number(req.body.skippedCount || 0)),
+    };
+    const status = ["preview", "confirmed", "completed", "failed", "partial"].includes(req.body.status)
+      ? req.body.status
+      : "preview";
+    const result = await runDb(
+      `INSERT INTO question_import_jobs
+       (import_type, operator_staff_id, source_name, status, valid_count, invalid_count,
+        duplicate_count, skipped_count, error_report, completed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        importType,
+        staff.id,
+        String(req.body.sourceName || "").slice(0, 255),
+        status,
+        counts.validCount,
+        counts.invalidCount,
+        counts.duplicateCount,
+        counts.skippedCount,
+        typeof req.body.errorReport === "string" ? req.body.errorReport : null,
+        ["completed", "failed", "partial"].includes(status) ? new Date().toISOString() : null,
+      ]
+    );
+    return res.status(201).json({ success: true, jobId: result.lastID });
+  } catch (error) {
+    console.error("Import job audit failed:", error);
+    return res.status(500).json({ success: false, message: "The import audit could not be recorded." });
+  }
+});
+
+app.get("/setter/api/import-jobs", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const jobs = staff.role === "superadmin"
+      ? await allDb(
+          `SELECT j.*, s.full_name, s.username
+           FROM question_import_jobs j
+           LEFT JOIN staff s ON s.id = j.operator_staff_id
+           ORDER BY j.created_at DESC LIMIT 100`
+        )
+      : await allDb(
+          `SELECT j.*, s.full_name, s.username
+           FROM question_import_jobs j
+           LEFT JOIN staff s ON s.id = j.operator_staff_id
+           WHERE j.operator_staff_id = ?
+           ORDER BY j.created_at DESC LIMIT 100`,
+          [staff.id]
+        );
+    return res.json({ success: true, jobs });
+  } catch (error) {
+    console.error("Import job list failed:", error);
+    return res.status(500).json({ success: false, message: "Import history could not be loaded." });
+  }
+});
+
+app.post("/setter/api/drafts", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const result = await runDb(
+      `INSERT INTO exam_drafts
+       (owner_staff_id, paper_id, academic_session, term, class, subject, duration_minutes,
+        maximum_marks, questions_json, status, revision_no, created_by, updated_by)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', 'draft', 1, ?, ?)`,
+      [
+        staff.id,
+        typeof req.body.paperId === "string" ? req.body.paperId : null,
+        req.body.academicSession || null,
+        req.body.term || null,
+        req.body.className || null,
+        req.body.subject || null,
+        Number.isSafeInteger(Number(req.body.duration)) ? Number(req.body.duration) : null,
+        Number.isFinite(Number(req.body.maximumMarks)) ? Number(req.body.maximumMarks) : null,
+        staff.id,
+        staff.id,
+      ]
+    );
+    await runDb(
+      `INSERT INTO exam_draft_revisions
+       (draft_id, revision_no, snapshot_json, changed_by, change_reason)
+       VALUES (?, 1, ?, ?, 'Draft created')`,
+      [result.lastID, JSON.stringify(req.body), staff.id]
+    );
+    return res.status(201).json({ success: true, draftId: result.lastID, revisionNo: 1 });
+  } catch (error) {
+    console.error("Exam draft creation failed:", error);
+    return res.status(500).json({ success: false, message: "The server draft could not be created." });
+  }
+});
+
+app.get("/setter/api/drafts", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const drafts = await allDb(
+      staff.role === "superadmin"
+        ? `SELECT d.*, s.full_name, s.username
+           FROM exam_drafts d
+           LEFT JOIN staff s ON s.id = d.owner_staff_id
+           WHERE d.status != 'archived'
+           ORDER BY d.updated_at DESC`
+        : `SELECT d.*, s.full_name, s.username
+           FROM exam_drafts d
+           LEFT JOIN staff s ON s.id = d.owner_staff_id
+           WHERE d.owner_staff_id = ? AND d.status != 'archived'
+           ORDER BY d.updated_at DESC`,
+      staff.role === "superadmin" ? [] : [staff.id]
+    );
+    return res.json({ success: true, drafts });
+  } catch (error) {
+    console.error("Exam draft list failed:", error);
+    return res.status(500).json({ success: false, message: "Drafts could not be loaded." });
+  }
+});
+
+app.get("/setter/api/drafts/:draftId", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const draft = await getDb(`SELECT * FROM exam_drafts WHERE id = ?`, [Number(req.params.draftId)]);
+    if (!draft) return res.status(404).json({ success: false, message: "Draft not found." });
+    if (staff.role !== "superadmin" && draft.owner_staff_id !== staff.id) {
+      return res.status(403).json({ success: false, message: "You do not own this draft." });
+    }
+    return res.json({
+      success: true,
+      draft,
+      snapshot: JSON.parse(draft.questions_json || "[]"),
+    });
+  } catch (error) {
+    console.error("Exam draft load failed:", error);
+    return res.status(500).json({ success: false, message: "The draft could not be loaded." });
+  }
+});
+
+app.put("/setter/api/drafts/:draftId", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const draftId = Number(req.params.draftId);
+  const requestedRevision = Number(req.body.revisionNo);
+  try {
+    await runDb("BEGIN IMMEDIATE");
+    const draft = await getDb(`SELECT * FROM exam_drafts WHERE id = ?`, [draftId]);
+    if (!draft) {
+      await runDb("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Draft not found." });
+    }
+    if (staff.role !== "superadmin" && draft.owner_staff_id !== staff.id) {
+      await runDb("ROLLBACK");
+      return res.status(403).json({ success: false, message: "You do not own this draft." });
+    }
+    if (!Number.isSafeInteger(requestedRevision) || requestedRevision !== draft.revision_no) {
+      await runDb("ROLLBACK");
+      return res.status(409).json({
+        success: false,
+        code: "REVISION_CONFLICT",
+        message: `This draft changed to revision ${draft.revision_no}. Reload it before continuing.`,
+        revisionNo: draft.revision_no,
+      });
+    }
+    if (!["draft", "changes_requested"].includes(draft.status)) {
+      await runDb("ROLLBACK");
+      return res.status(409).json({ success: false, message: "Submitted or published drafts cannot be autosaved." });
+    }
+
+    const questions = Array.isArray(req.body.questions)
+      ? normalizeExamQuestions(req.body.questions)
+      : [];
+    const maximumMarks = calculateMaximumMarks(questions);
+    if (req.body.maximumMarks !== undefined && Number(req.body.maximumMarks) !== maximumMarks) {
+      await runDb("ROLLBACK");
+      return res.status(400).json({ success: false, message: "Maximum marks do not match the question marks." });
+    }
+    const nextRevision = draft.revision_no + 1;
+    const snapshot = JSON.stringify({
+      academicSession: req.body.academicSession || null,
+      term: req.body.term || null,
+      className: req.body.className || null,
+      subject: req.body.subject || null,
+      duration: Number(req.body.duration || 0),
+      maximumMarks,
+      questions,
+    });
+    await runDb(
+      `UPDATE exam_drafts
+       SET academic_session = ?, term = ?, class = ?, subject = ?, duration_minutes = ?,
+           maximum_marks = ?, questions_json = ?, revision_no = ?, updated_at = CURRENT_TIMESTAMP,
+           updated_by = ?
+       WHERE id = ?`,
+      [
+        req.body.academicSession || null,
+        req.body.term || null,
+        req.body.className || null,
+        req.body.subject || null,
+        Number(req.body.duration || 0),
+        maximumMarks,
+        snapshot,
+        nextRevision,
+        staff.id,
+        draftId,
+      ]
+    );
+    await runDb(
+      `INSERT INTO exam_draft_revisions
+       (draft_id, revision_no, snapshot_json, changed_by, change_reason)
+       VALUES (?, ?, ?, ?, ?)`,
+      [draftId, nextRevision, snapshot, staff.id, req.body.changeReason || "Autosave"]
+    );
+    await runDb("COMMIT");
+    return res.json({ success: true, revisionNo: nextRevision, maximumMarks });
+  } catch (error) {
+    try { await runDb("ROLLBACK"); } catch (_) {}
+    console.error("Exam draft autosave failed:", error);
+    return res.status(error.status || 400).json({
+      success: false,
+      message: error.message || "The draft could not be saved.",
+    });
+  }
+});
+
+app.post("/setter/api/drafts/:draftId/transition", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const draftId = Number(req.params.draftId);
+  const targetStatus = String(req.body.status || "");
+  try {
+    const draft = await getDb(`SELECT * FROM exam_drafts WHERE id = ?`, [draftId]);
+    if (!draft) return res.status(404).json({ success: false, message: "Draft not found." });
+    if (staff.role !== "superadmin" && draft.owner_staff_id !== staff.id) {
+      return res.status(403).json({ success: false, message: "You do not own this draft." });
+    }
+
+    const allowedTeacher = draft.status === "draft" && targetStatus === "submitted_for_review";
+    const allowedSuperadmin = staff.role === "superadmin" && (
+      (draft.status === "submitted_for_review" && ["changes_requested", "approved"].includes(targetStatus)) ||
+      (draft.status === "approved" && ["published", "draft"].includes(targetStatus)) ||
+      (draft.status === "published" && targetStatus === "archived")
+    );
+    if (!allowedTeacher && !allowedSuperadmin) {
+      return res.status(409).json({ success: false, message: "This draft transition is not allowed." });
+    }
+
+    await runDb("BEGIN IMMEDIATE");
+    await runDb(
+      `UPDATE exam_drafts SET status = ?, updated_at = CURRENT_TIMESTAMP, updated_by = ? WHERE id = ?`,
+      [targetStatus, staff.id, draftId]
+    );
+    await runDb(
+      `INSERT INTO exam_approvals (draft_id, status, comments, actor_staff_id)
+       VALUES (?, ?, ?, ?)`,
+      [draftId, targetStatus, String(req.body.comments || "").trim(), staff.id]
+    );
+    await runDb("COMMIT");
+    return res.json({ success: true, status: targetStatus });
+  } catch (error) {
+    try { await runDb("ROLLBACK"); } catch (_) {}
+    console.error("Draft lifecycle transition failed:", error);
+    return res.status(500).json({ success: false, message: "The draft status could not be changed." });
+  }
+});
+
+app.get("/setter/api/banks", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const banks = staff.role === "superadmin"
+      ? await allDb(`SELECT b.*, s.full_name, s.username,
+             (SELECT COUNT(*) FROM questions q WHERE q.bank_id = b.id) AS question_count
+           FROM question_banks b
+           LEFT JOIN staff s ON s.id = b.owner_staff_id
+           WHERE b.status != 'archived'
+           ORDER BY b.updated_at DESC`)
+      : await allDb(
+          `SELECT DISTINCT b.*, s.full_name, s.username,
+             (SELECT COUNT(*) FROM questions q WHERE q.bank_id = b.id) AS question_count
+           FROM question_banks b
+           LEFT JOIN staff s ON s.id = b.owner_staff_id
+           LEFT JOIN question_bank_permissions p ON p.bank_id = b.id AND p.staff_id = ?
+           WHERE b.status != 'archived'
+             AND (b.owner_staff_id = ? OR b.sharing_scope = 'school' OR p.id IS NOT NULL)
+           ORDER BY b.updated_at DESC`,
+          [staff.id, staff.id]
+        );
+    return res.json({ success: true, banks });
+  } catch (error) {
+    console.error("Question bank list failed:", error);
+    return res.status(500).json({ success: false, message: "Question banks could not be loaded." });
+  }
+});
+
+app.post("/setter/api/banks", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const name = String(req.body.name || "").trim();
+  const sharingScope = ["private", "shared", "school"].includes(req.body.sharingScope)
+    ? req.body.sharingScope
+    : "private";
+  if (!name || name.length > 120) {
+    return res.status(400).json({ success: false, message: "Bank name is required (maximum 120 characters)." });
+  }
+  try {
+    const result = await runDb(
+      `INSERT INTO question_banks (name, description, owner_staff_id, sharing_scope)
+       VALUES (?, ?, ?, ?)`,
+      [name, String(req.body.description || "").trim(), staff.id, sharingScope]
+    );
+    return res.status(201).json({ success: true, bankId: result.lastID });
+  } catch (error) {
+    console.error("Question bank creation failed:", error);
+    return res.status(500).json({ success: false, message: "The question bank could not be created." });
+  }
+});
+
+async function canAccessQuestionBank(bankId, staff) {
+  const bank = await getDb(`SELECT * FROM question_banks WHERE id = ?`, [bankId]);
+  if (!bank) return null;
+  if (staff.role === "superadmin" || bank.owner_staff_id === staff.id ||
+      bank.sharing_scope === "school") return bank;
+  const permission = await getDb(
+    `SELECT 1 FROM question_bank_permissions WHERE bank_id = ? AND staff_id = ?`,
+    [bankId, staff.id]
+  );
+  return bank.sharing_scope === "shared" && permission ? bank : null;
+}
+
+app.get("/setter/api/banks/:bankId/questions", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const bankId = Number(req.params.bankId);
+  try {
+    const bank = await canAccessQuestionBank(bankId, staff);
+    if (!bank) return res.status(403).json({ success: false, message: "This bank is not accessible." });
+    const search = String(req.query.search || "").trim();
+    const difficulty = String(req.query.difficulty || "").trim();
+    const status = String(req.query.status || "").trim();
+    const topic = String(req.query.topic || "").trim();
+    const where = ["q.bank_id = ?"];
+    const params = [bankId];
+    if (search) { where.push("q.question_text LIKE ?"); params.push(`%${search}%`); }
+    if (difficulty) { where.push("q.difficulty = ?"); params.push(difficulty); }
+    if (status) { where.push("q.status = ?"); params.push(status); }
+    if (topic) { where.push("q.topic = ?"); params.push(topic); }
+    const questions = await allDb(
+      `SELECT q.*,
+         (SELECT COUNT(*) FROM question_usage u WHERE u.question_id = q.id) AS usage_count
+       FROM questions q
+       WHERE ${where.join(" AND ")}
+       ORDER BY q.updated_at DESC`,
+      params
+    );
+    for (const question of questions) {
+      question.options = await allDb(
+        `SELECT option_order, option_text, is_correct
+         FROM question_options WHERE question_id = ? ORDER BY option_order`,
+        [question.id]
+      );
+    }
+    return res.json({ success: true, bank, questions });
+  } catch (error) {
+    console.error("Question bank question list failed:", error);
+    return res.status(500).json({ success: false, message: "Questions could not be loaded." });
+  }
+});
+
+app.post("/setter/api/banks/:bankId/questions", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  const bankId = Number(req.params.bankId);
+  try {
+    const bank = await canAccessQuestionBank(bankId, staff);
+    if (!bank) return res.status(403).json({ success: false, message: "This bank is not accessible." });
+    if (staff.role !== "superadmin" && bank.owner_staff_id !== staff.id) {
+      return res.status(403).json({ success: false, message: "Only the bank owner or superadmin can add questions." });
+    }
+    const text = String(req.body.questionText || "").trim();
+    const options = Array.isArray(req.body.options) ? req.body.options.map((option) => String(option || "").trim()) : [];
+    const correctIndex = Number(req.body.correctIndex);
+    const marks = Number(req.body.marks);
+    if (!text || options.length !== 4 || options.some((option) => !option) ||
+        !Number.isSafeInteger(correctIndex) || correctIndex < 0 || correctIndex > 3 ||
+        !Number.isFinite(marks) || marks <= 0 || marks > 100) {
+      return res.status(400).json({ success: false, message: "Question text, four options, correct answer, and valid marks are required." });
+    }
+    if (!req.body.allowDuplicate) {
+      const duplicateCandidates = await allDb(
+        `SELECT id, question_text FROM questions
+         WHERE bank_id = ? AND LOWER(TRIM(question_text)) = LOWER(TRIM(?))
+         LIMIT 5`,
+        [bankId, text]
+      );
+      if (duplicateCandidates.length) {
+        return res.status(409).json({
+          success: false,
+          code: "DUPLICATE_QUESTIONS",
+          candidates: duplicateCandidates,
+          message: "A likely duplicate already exists in this bank.",
+        });
+      }
+    }
+    await runDb("BEGIN IMMEDIATE");
+    const result = await runDb(
+      `INSERT INTO questions
+       (bank_id, question_text, marks, subject, class, topic, subtopic, difficulty,
+        question_type, tags, status, author_staff_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        bankId, text, marks,
+        String(req.body.subject || "").trim() || null,
+        String(req.body.className || "").trim() || null,
+        String(req.body.topic || "").trim() || null,
+        String(req.body.subtopic || "").trim() || null,
+        ["Easy", "Medium", "Difficult"].includes(req.body.difficulty) ? req.body.difficulty : "Medium",
+        String(req.body.questionType || "Objective").trim(),
+        String(req.body.tags || "").trim() || null,
+        ["draft", "pending_review", "approved", "archived"].includes(req.body.status) ? req.body.status : "draft",
+        staff.id,
+      ]
+    );
+    for (let index = 0; index < options.length; index++) {
+      await runDb(
+        `INSERT INTO question_options (question_id, option_order, option_text, is_correct)
+         VALUES (?, ?, ?, ?)`,
+        [result.lastID, index, options[index], index === correctIndex ? 1 : 0]
+      );
+    }
+    const tags = String(req.body.tags || "").split(",").map((tag) => tag.trim()).filter(Boolean);
+    for (const tag of tags) {
+      await runDb(
+        `INSERT OR IGNORE INTO question_tags (question_id, tag) VALUES (?, ?)`,
+        [result.lastID, tag]
+      );
+    }
+    await runDb(
+      `INSERT INTO question_versions (question_id, snapshot_json, changed_by)
+       VALUES (?, ?, ?)`,
+      [result.lastID, JSON.stringify(req.body), staff.id]
+    );
+    await runDb("COMMIT");
+    return res.status(201).json({ success: true, questionId: result.lastID });
+  } catch (error) {
+    try { await runDb("ROLLBACK"); } catch (_) {}
+    console.error("Reusable question creation failed:", error);
+    return res.status(400).json({ success: false, message: error.message || "The question could not be added." });
+  }
+});
+
+app.post("/setter/api/questions/:questionId/archive", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const question = await getDb(
+      `SELECT q.*, b.owner_staff_id FROM questions q
+       LEFT JOIN question_banks b ON b.id = q.bank_id
+       WHERE q.id = ?`,
+      [Number(req.params.questionId)]
+    );
+    if (!question) return res.status(404).json({ success: false, message: "Question not found." });
+    if (staff.role !== "superadmin" && question.owner_staff_id !== staff.id) {
+      return res.status(403).json({ success: false, message: "You cannot archive this question." });
+    }
+    await runDb(
+      `UPDATE questions SET status = 'archived', archived_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+      [question.id]
+    );
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Question archive failed:", error);
+    return res.status(500).json({ success: false, message: "The question could not be archived." });
+  }
 });
 
 app.get("/admin/subjects", requireSuperadminPage, (req, res) => {
@@ -936,30 +3400,27 @@ app.delete("/admin/subjects/:id", requireSuperadmin, async (req, res) => {
 });
 
 app.get("/admin", requireSuperadminPage, (req, res) => {
-  let files;
-  try {
-    files = getExamFiles();
-  } catch (error) {
-    console.error("Exam paper list load failed:", error);
-    return res.status(500).send("Unable to load the admin control panel.");
-  }
-
-  db.all(`SELECT * FROM active_exams`, (err, activeExams) => {
+  db.all(
+    `SELECT paper_id, academic_session, term, class, subject, duration_minutes, source_filename
+     FROM exam_papers ORDER BY academic_session, term, class, subject COLLATE NOCASE`,
+    (paperErr, papers) => {
+      if (paperErr) {
+        console.error("Exam paper list load failed:", paperErr);
+        return res.status(500).send("Unable to load examination papers.");
+      }
+      db.all(`SELECT * FROM active_exams`, (err, activeExams) => {
     if (err) {
       console.error("Active exam list load failed:", err);
       return res.status(500).send("Unable to load the admin control panel.");
     }
-    const resolvedActiveExams = activeExams.map((exam) => ({
-      ...exam,
-      paper_file: exam.paper_file || findExamFileName(exam.class, exam.subject),
-    }));
     res.render("superadmin", {
       user: req.session.teacher,
-      files,
-      activeExams: resolvedActiveExams,
+      papers,
+      activeExams,
       academicSessions: getAcademicSessions(),
       currentAcademicSession: getCurrentAcademicSession(),
     });
+      });
   });
 });
 
@@ -1360,55 +3821,77 @@ app.get("/admin/results", requireSuperadmin, (req, res) => {
   res.render("admin_results", { user: req.session.teacher });
 });
 
-app.post("/admin/toggle-exam", requireSuperadmin, (req, res) => {
-  const { subject, studentClass, action, fileName } = req.body;
+app.post("/admin/toggle-exam", requireSuperadmin, async (req, res) => {
+  const { subject, studentClass, action, paperId } = req.body;
   if (!["activate", "deactivate"].includes(action)) {
     return res.status(400).json({ success: false, message: "Choose an exam activation or deactivation action." });
   }
-  if (!VALID_CLASSES.has(studentClass) || !subjectNameIsValid(subject)) {
-    return res.status(400).json({ success: false, message: "Choose a valid class and subject." });
-  }
-  if (fileName !== undefined && !isSafeExamFileName(fileName)) {
-    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
-  }
   const is_active = action === "activate" ? 1 : 0;
-  const selectedFile = isSafeExamFileName(fileName) ? fileName : findExamFileName(studentClass, subject);
-  const selectedPaper = selectedFile ? getExamMetadata(selectedFile) : null;
-  if (!selectedPaper ||
-      selectedPaper.className !== studentClass ||
-      !subjectNamesMatch(selectedPaper.subject, subject) ||
-      !fs.existsSync(path.join(__dirname, "data", "exams", selectedFile))) {
-    return res.status(400).json({ success: false, message: "Choose a saved paper for this class and subject." });
-  }
 
-  ensureSubjectForClass(studentClass, subject, (subjectErr, isRegistered) => {
-    if (subjectErr) {
-      console.error("Exam subject validation failed:", subjectErr);
-      return res.status(500).json({ success: false, message: "The subject could not be verified." });
+  try {
+    let paper = paperId
+      ? [...examPapers.values()].find((item) => item.paperId === paperId)
+      : null;
+    if (!paperId && is_active) {
+      paper = [...examPapers.values()].find((item) =>
+        item.class === studentClass && subjectNamesMatch(item.subject, subject)
+      );
     }
+    if (paperId && (!paper ||
+        paper.class !== studentClass ||
+        !subjectNamesMatch(paper.subject, subject))) {
+      return res.status(400).json({
+        success: false,
+        message: "Choose a saved exam paper that matches the selected subject and class.",
+      });
+    }
+    if (is_active && !paper) {
+      return res.status(400).json({
+        success: false,
+        message: "Save an exam paper for this subject and class before activating it.",
+      });
+    }
+    const isRegistered = await new Promise((resolve, reject) => {
+      ensureSubjectForClass(studentClass, subject, (error, registered) => {
+        if (error) return reject(error);
+        resolve(registered);
+      });
+    });
     if (!isRegistered) {
       return res.status(400).json({
         success: false,
-        message: "That subject is not registered for the selected class level. Choose a subject from the Subjects page first.",
+        message: "That subject is not registered for the selected class level.",
       });
     }
-
-    db.run(
-      `INSERT INTO active_exams (subject, class, is_active, paper_file)
+    if (is_active) {
+      const unfinishedAttempt = await getDb(
+        `SELECT paper_id FROM exam_attempts
+         WHERE class = ? AND subject = ? COLLATE NOCASE
+           AND (paper_id IS NULL OR paper_id != ?)
+         LIMIT 1`,
+        [studentClass, subject, paper.paperId]
+      );
+      if (unfinishedAttempt) {
+        return res.status(409).json({
+          success: false,
+          message: "Students still have an unfinished attempt for another term's paper. Let it finalize before activating this paper.",
+        });
+      }
+    }
+    const selectedPaperId = paper?.paperId || null;
+    await runDb(
+      `INSERT INTO active_exams (subject, class, is_active, paper_id)
        VALUES (?, ?, ?, ?)
        ON CONFLICT(subject, class) DO UPDATE SET
          is_active = excluded.is_active,
-         paper_file = excluded.paper_file`,
-      [subject.trim(), studentClass, is_active, is_active ? selectedFile : null],
-      (err) => {
-        if (err) {
-          console.error("Exam status update failed:", err);
-          return res.status(500).json({ success: false, message: "The examination status could not be updated." });
-        }
-        res.json({ success: true });
-      }
+         paper_id = CASE WHEN excluded.is_active = 1 THEN excluded.paper_id ELSE active_exams.paper_id END`,
+      [subject.trim(), studentClass, is_active, selectedPaperId]
     );
-  });
+    return res.json({ success: true });
+  } catch (error) {
+    console.error("Exam status update failed:", error);
+    return res.status(500).json({ success: false, message: "The examination status could not be updated." });
+  }
 });
 
 app.get("/admin/bulk-upload", requireSuperadminPage, (req, res) => {
@@ -1416,231 +3899,372 @@ app.get("/admin/bulk-upload", requireSuperadminPage, (req, res) => {
 });
 
 // --- 4. EXAM API ---
-async function saveExamPaper(req, res, existingFileName = null) {
-  const { academicSession, term, subject, className, examData } = req.body;
-  const normalizedSession = normalizeAcademicSession(academicSession);
-  if (!normalizedSession || !EXAM_TERMS.includes(term) ||
-      !VALID_CLASSES.has(className) ||
-      !Array.isArray(examData?.questions) || examData.questions.length === 0) {
-    return res.status(400).json({
-      success: false,
-      message: "Choose a valid academic session, term, class, and include at least one exam question.",
-    });
-  }
-  if (existingFileName && !isSafeExamFileName(existingFileName)) {
-    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
-  }
-
-  ensureSubjectForClass(className, subject, async (subjectErr, isRegistered) => {
-    if (subjectErr) {
-      console.error("Exam paper subject validation failed:", subjectErr);
-      return res.status(500).json({
-        success: false,
-        message: "The subject could not be verified.",
-      });
+app.post("/setter/api/papers/from-bank", requireStaff, async (req, res) => {
+  const staff = req.session.teacher;
+  try {
+    const bankId = Number(req.body.bankId);
+    const questionCount = Number(req.body.questionCount);
+    const bank = await getDb(`SELECT * FROM question_banks WHERE id = ?`, [bankId]);
+    if (!bank) return res.status(404).json({ success: false, message: "Question bank not found." });
+    if (staff.role !== "superadmin" && bank.owner_staff_id !== staff.id &&
+        bank.sharing_scope !== "school") {
+      const permission = await getDb(
+        `SELECT 1 FROM question_bank_permissions WHERE bank_id = ? AND staff_id = ?`,
+        [bankId, staff.id]
+      );
+      if (!permission) return res.status(403).json({ success: false, message: "This bank is not accessible." });
     }
-    if (!isRegistered) {
+    if (!Number.isSafeInteger(questionCount) || questionCount < 1 || questionCount > 500) {
+      return res.status(400).json({ success: false, message: "Question count must be between 1 and 500." });
+    }
+    const rows = await allDb(
+      `SELECT q.*, o.option_order, o.option_text, o.is_correct
+       FROM questions q
+       LEFT JOIN question_options o ON o.question_id = q.id
+       WHERE q.bank_id = ? AND q.status != 'archived'
+       ORDER BY q.id, o.option_order`,
+      [bankId]
+    );
+    const grouped = new Map();
+    rows.forEach((row) => {
+      if (!grouped.has(row.id)) grouped.set(row.id, { question: row, options: [] });
+      if (row.option_order !== null) grouped.get(row.id).options[row.option_order] = row.option_text;
+      if (row.is_correct) grouped.get(row.id).correct = row.option_order;
+    });
+    const pool = [...grouped.values()].filter((item) =>
+      item.options.length === 4 && item.options.every((option) => typeof option === "string")
+    );
+    if (pool.length < questionCount) {
       return res.status(400).json({
         success: false,
-        message: "That subject is not registered for the selected class level. Add it on the Subjects page, then try again.",
+        code: "INSUFFICIENT_QUESTIONS",
+        message: `The bank has ${pool.length} eligible questions but ${questionCount} are required.`,
       });
     }
+    const questions = pool.map((item) => ({
+      questionId: crypto.randomUUID(),
+      text: item.question.question_text,
+      options: item.options,
+      correct: item.correct,
+      marks: Number(item.question.marks || 1),
+      image: "",
+    }));
+    const maximumMarks = calculateMaximumMarks(
+      questions.slice(0, questionCount).map((question) => ({ marks: question.marks }))
+    );
+    const paper = await persistExamPaperWithSubjectCheck({
+      academicSession: req.body.academicSession,
+      term: req.body.term,
+      studentClass: req.body.className,
+      subject: req.body.subject,
+      duration: Number(req.body.duration),
+      maximumMarks,
+      questions: questions.slice(0, questionCount).map((question) => ({
+        ...question,
+        questionId: crypto.randomUUID(),
+      })),
+    });
+    await runDb(
+      `INSERT INTO exam_question_rules
+       (paper_id, bank_id, question_count, shuffle_questions, shuffle_options, topic_quotas, difficulty_rules)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        paper.paperId,
+        bankId,
+        questionCount,
+        req.body.shuffleQuestions ? 1 : 0,
+        req.body.shuffleOptions ? 1 : 0,
+        JSON.stringify(req.body.topicQuotas || {}),
+        JSON.stringify(req.body.difficultyRules || {}),
+      ]
+    );
+    return res.status(201).json({ success: true, paperId: paper.paperId, maximumMarks });
+  } catch (error) {
+    console.error("Bank paper creation failed:", error);
+    return res.status(error.status || 400).json({ success: false, message: error.message || "The bank paper could not be created." });
+  }
+});
 
-    const fileName =
-      `${normalizedSession.replace("/", "-")}_${term}_${className}_${subject.trim().replace(/\s+/g, "_")}.json`
-        .replace(/\s+/g, "_");
-    const oldPath = existingFileName
-      ? path.join(__dirname, "data", "exams", existingFileName)
-      : null;
-    const filePath = path.join(__dirname, "data", "exams", fileName);
-    if (existingFileName && !fs.existsSync(oldPath)) {
-      return res.status(404).json({ success: false, message: "The saved examination paper no longer exists." });
-    }
-    if (existingFileName) {
-      try {
-        const existingPaper = getExamMetadata(existingFileName);
-        const active = await allDb(
-          `SELECT 1 FROM active_exams
-           WHERE is_active = 1 AND paper_file = ? LIMIT 1`,
-          [existingFileName]
-        );
-        if (active.length) {
-          return res.status(409).json({
-            success: false,
-            message: "Deactivate this paper in Exam Control before editing it.",
-          });
-        }
-        const unfinishedAttempts = await allDb(
-          `SELECT 1 FROM exam_attempts attempt
-           WHERE attempt.subject = ? COLLATE NOCASE AND attempt.class = ?
-             AND (attempt.paper_file = ? OR attempt.paper_file IS NULL OR attempt.paper_file = '')
-             AND NOT EXISTS (
-               SELECT 1 FROM completed_exams completed
-               WHERE completed.admission_no = attempt.admission_no
-                 AND completed.subject = attempt.subject COLLATE NOCASE
-                 AND completed.class = attempt.class
-             )
-           LIMIT 1`,
-          [existingPaper.subject, existingPaper.className, existingFileName]
-        );
-        if (unfinishedAttempts.length) {
-          return res.status(409).json({
-            success: false,
-            message: "This paper has an unfinished student attempt and cannot be edited yet.",
-          });
-        }
-      } catch (error) {
-        console.error("Exam paper edit safety check failed:", error);
-        return res.status(500).json({
-          success: false,
-          message: "The paper could not be checked for active student attempts.",
-        });
-      }
-    }
-    if (fileName !== existingFileName && fs.existsSync(filePath)) {
-      return res.status(409).json({
-        success: false,
-        message: "A paper already exists for this session, term, class, and subject.",
-      });
-    }
-
-    const paperData = { ...examData, subject: subject.trim(), academicSession: normalizedSession };
-    try {
-      await fs.promises.writeFile(filePath, JSON.stringify(paperData, null, 2), {
-        flag: fileName === existingFileName ? "w" : "wx",
-      });
-      if (existingFileName && fileName !== existingFileName) {
-        await fs.promises.unlink(oldPath);
-      }
-      res.json({ success: true, fileName });
-    } catch (err) {
-      console.error("Exam paper save failed:", err);
-      res.status(500).json({
-        success: false,
-        message: "The exam paper could not be saved.",
-      });
-    }
-  });
-}
-
-app.post("/admin/save-exam-file", requireSuperadmin, (req, res) => {
-  saveExamPaper(req, res);
+app.post("/admin/save-exam-file", requireSuperadmin, async (req, res) => {
+  const { academicSession, term, subject, className, examData } = req.body;
+  try {
+    const paper = await persistExamPaperWithSubjectCheck({
+      academicSession,
+      term,
+      studentClass: className,
+      subject,
+      duration: Number(examData?.duration),
+      questions: examData?.questions,
+      maximumMarks: examData?.maximumMarks,
+    });
+    res.json({ success: true, paperId: paper.paperId });
+  } catch (error) {
+    console.error("Exam paper save failed:", error);
+    res.status(error.status || 400).json({ success: false, message: error.message });
+  }
 });
 
 app.get("/admin/my-exams", requireSuperadmin, (req, res) => {
+  db.all(
+    `SELECT paper_id, academic_session, term, class, subject, duration_minutes, source_filename, updated_at
+     FROM exam_papers
+     ORDER BY academic_session, term, class, subject COLLATE NOCASE`,
+    (error, papers) => {
+      if (error) {
+        console.error("Exam library load failed:", error);
+        return res.status(500).json({ success: false, message: "The exam library could not be loaded." });
+      }
+      res.json(papers.map((paper) => ({
+        paperId: paper.paper_id,
+        academicSession: paper.academic_session,
+        term: paper.term,
+        className: paper.class,
+        subject: paper.subject,
+        duration: paper.duration_minutes,
+        fileName: paper.source_filename,
+        displayName: `${paper.academic_session} · ${paper.term.replace("_", " ")} · ${paper.class} · ${paper.subject}`,
+        updatedAt: paper.updated_at,
+      })));
+    }
+  );
+});
+
+app.get("/admin/api/papers/:paperId", requireSuperadmin, async (req, res) => {
   try {
-    res.json(getExamFiles());
+    const paper = [...examPapers.values()].find((item) => item.paperId === req.params.paperId);
+    if (!paper) {
+      return res.status(404).json({ success: false, message: "That exam paper was not found." });
+    }
+    return res.json({
+      success: true,
+      paperId: paper.paperId,
+      academicSession: paper.academicSession,
+      term: paper.term,
+      className: paper.class,
+      subject: paper.subject,
+      duration: paper.durationMinutes,
+      questions: paper.questions,
+    });
   } catch (error) {
-    console.error("Saved exam list load failed:", error);
-    res.status(500).json({ success: false, message: "Saved examination papers could not be loaded." });
+    console.error("Exam paper load failed:", error);
+    return res.status(500).json({ success: false, message: "The exam paper could not be loaded." });
   }
 });
 
-app.get("/admin/api/papers", requireSuperadmin, async (req, res) => {
-  const { fileName } = req.query;
-  if (!isSafeExamFileName(fileName)) {
-    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
+app.get("/admin/api/papers/:paperId/download", requireSuperadmin, async (req, res) => {
+  const paper = [...examPapers.values()].find((item) => item.paperId === req.params.paperId);
+  if (!paper) {
+    return res.status(404).json({ success: false, message: "That exam paper was not found." });
   }
-  const filePath = path.join(__dirname, "data", "exams", fileName);
-  try {
-    const examData = JSON.parse(await fs.promises.readFile(filePath, "utf8"));
-    res.json({ success: true, paper: { ...getExamMetadata(fileName), examData } });
-  } catch (error) {
-    if (error.code === "ENOENT") {
-      return res.status(404).json({ success: false, message: "The saved examination paper was not found." });
-    }
-    console.error("Saved exam load failed:", error);
-    res.status(500).json({ success: false, message: "The saved examination paper could not be loaded." });
-  }
-});
-
-app.get("/admin/api/papers/download", requireSuperadmin, (req, res) => {
-  const { fileName } = req.query;
-  if (!isSafeExamFileName(fileName)) {
-    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
-  }
-  const filePath = path.join(__dirname, "data", "exams", fileName);
-  res.download(filePath, fileName, (error) => {
-    if (!error) return;
-    if (res.headersSent) {
-      console.error("Exam download stream failed:", error);
-      return;
-    }
-    if (error.code === "ENOENT") {
-      return res.status(404).json({ success: false, message: "The saved examination paper was not found." });
-    }
-    console.error("Exam download failed:", error);
-    res.status(500).json({ success: false, message: "The saved examination paper could not be downloaded." });
+  const safeSubject = paper.subject.replace(/[^A-Za-z0-9_-]+/g, "_");
+  const filename = `${paper.academicSession.replace("/", "-")}_${paper.term}_${paper.class}_${safeSubject}.json`;
+  res.set({
+    "Content-Type": "application/json; charset=utf-8",
+    "Content-Disposition": `attachment; filename="${filename}"`,
   });
+  return res.send(JSON.stringify({
+    schemaVersion: 1,
+    paperId: paper.paperId,
+    academicSession: paper.academicSession,
+    term: paper.term,
+    class: paper.class,
+    subject: paper.subject,
+    durationMinutes: paper.durationMinutes,
+    questions: paper.questions,
+  }, null, 2));
 });
 
-app.put("/admin/api/papers", requireSuperadmin, (req, res) => {
-  const { fileName } = req.body;
-  if (!isSafeExamFileName(fileName)) {
-    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
-  }
-  saveExamPaper(req, res, fileName);
-});
-
-app.delete("/admin/api/papers", requireSuperadmin, async (req, res) => {
-  const { fileName } = req.body;
-  if (!isSafeExamFileName(fileName)) {
-    return res.status(400).json({ success: false, message: "Choose a valid saved examination paper." });
-  }
-
-  const filePath = path.join(__dirname, "data", "exams", fileName);
-  if (!fs.existsSync(filePath)) {
-    return res.status(404).json({ success: false, message: "The saved examination paper was not found." });
-  }
-  const paper = getExamMetadata(fileName);
+app.delete("/admin/api/papers/:paperId", requireSuperadmin, async (req, res) => {
+  const { paperId } = req.params;
   try {
-    const active = await allDb(
-      `SELECT 1 FROM active_exams
-       WHERE subject = ? COLLATE NOCASE AND class = ? AND is_active = 1
-         AND paper_file = ? LIMIT 1`,
-      [paper.subject, paper.className, fileName]
+    await runDb("BEGIN IMMEDIATE");
+    const paper = await getDb(
+      `SELECT paper_id, class, subject FROM exam_papers WHERE paper_id = ?`,
+      [paperId]
     );
-    if (active.length) {
-      return res.status(409).json({
-        success: false,
-        message: "Deactivate this class and subject before deleting its paper.",
-      });
+    if (!paper) {
+      await runDb("ROLLBACK");
+      return res.status(404).json({ success: false, message: "That exam paper was not found." });
     }
-    const unfinishedAttempts = await allDb(
-      `SELECT 1 FROM exam_attempts attempt
-       WHERE attempt.subject = ? COLLATE NOCASE AND attempt.class = ?
-         AND (attempt.paper_file = ? OR attempt.paper_file IS NULL OR attempt.paper_file = '')
-         AND NOT EXISTS (
-           SELECT 1 FROM completed_exams completed
-           WHERE completed.admission_no = attempt.admission_no
-             AND completed.subject = attempt.subject COLLATE NOCASE
-             AND completed.class = attempt.class
-         )
+
+    const activeExam = await getDb(
+      `SELECT 1 FROM active_exams
+       WHERE paper_id = ? AND is_active = 1
        LIMIT 1`,
-      [paper.subject, paper.className, fileName]
+      [paperId]
     );
-    if (unfinishedAttempts.length) {
+    if (activeExam) {
+      await runDb("ROLLBACK");
       return res.status(409).json({
         success: false,
-        message: "This paper has an unfinished student attempt and cannot be deleted yet.",
+        message: "Turn off this exam before deleting its paper.",
       });
     }
 
-    await fs.promises.unlink(filePath);
-    res.json({ success: true });
+    const unfinishedAttempt = await getDb(
+      `SELECT 1 FROM exam_attempts WHERE paper_id = ? LIMIT 1`,
+      [paperId]
+    );
+    if (unfinishedAttempt) {
+      await runDb("ROLLBACK");
+      return res.status(409).json({
+        success: false,
+        message: "A student has an unfinished attempt for this paper. Wait for it to finish before deleting.",
+      });
+    }
+
+    await runDb(`UPDATE active_exams SET paper_id = NULL WHERE paper_id = ?`, [paperId]);
+    await runDb(`DELETE FROM exam_papers WHERE paper_id = ?`, [paperId]);
+    await runDb("COMMIT");
+
+    for (const [key, cachedPaper] of examPapers) {
+      if (cachedPaper.paperId === paperId) examPapers.delete(key);
+    }
+    return res.json({
+      success: true,
+      message: `Deleted ${paper.subject} for ${paper.class}. Existing student results were kept.`,
+    });
   } catch (error) {
+    try {
+      await runDb("ROLLBACK");
+    } catch (rollbackError) {
+      console.error("Exam paper deletion rollback failed:", rollbackError);
+    }
     console.error("Exam paper deletion failed:", error);
-    res.status(500).json({ success: false, message: "The examination paper could not be deleted." });
+    return res.status(500).json({
+      success: false,
+      message: "The exam paper could not be deleted.",
+    });
   }
 });
+
+app.post("/admin/api/papers", requireSuperadmin, async (req, res) => {
+  const { paperId, academicSession, term, className, subject, duration, questions, maximumMarks } = req.body;
+  if (req.body.schemaVersion !== undefined && Number(req.body.schemaVersion) !== 1) {
+    return res.status(400).json({
+      success: false,
+      message: "Unsupported JSON schema version. Supported version: 1.",
+    });
+  }
+  try {
+    const paper = await persistExamPaperWithSubjectCheck({
+      paperId,
+      academicSession,
+      term,
+      studentClass: className,
+      subject,
+      duration: Number(duration),
+      questions,
+      maximumMarks,
+    });
+    return res.json({ success: true, paperId: paper.paperId });
+  } catch (error) {
+    console.error("JSON exam paper save failed:", error);
+    return res.status(error.status || 400).json({
+      success: false,
+      message: error.message || "The exam paper could not be saved.",
+    });
+  }
+});
+
+app.post("/admin/api/papers/template", requireSuperadmin, async (req, res) => {
+  const { academicSession, term, className, subject, duration, questionCount } = req.body;
+  let normalizedAcademicSession;
+  try {
+    normalizedAcademicSession = normalizeAcademicSession(academicSession || getCurrentAcademicSession());
+  } catch (error) {
+    return res.status(400).json({ success: false, message: error.message });
+  }
+  const normalizedTerm = EXAM_TERMS.get(String(term || "").trim().toLocaleLowerCase());
+  const count = Number(questionCount);
+  if (!normalizedTerm ||
+      !subjectLevelForClass(className) ||
+      !subjectNameIsValid(subject) ||
+      !Number.isSafeInteger(Number(duration)) ||
+      Number(duration) < 1 ||
+      Number(duration) > 300 ||
+      !Number.isSafeInteger(count) ||
+      count < 1 ||
+      count > 500) {
+    return res.status(400).json({
+      success: false,
+      message: "Choose a valid term, class, subject, duration, and question count (1–500).",
+    });
+  }
+
+  try {
+    const questions = Array.from({ length: count }, () => ({
+      questionId: crypto.randomUUID(),
+      text: "",
+      options: ["", "", "", ""],
+      correct: null,
+      marks: 1,
+      image: "",
+    }));
+    const template = {
+      schemaVersion: 1,
+      paperId: null,
+      academicSession: normalizedAcademicSession,
+      term: normalizedTerm,
+      class: className,
+      subject: subject.trim(),
+      durationMinutes: Number(duration),
+      questions,
+    };
+    const filename = `${normalizedAcademicSession.replace("/", "-")}_${normalizedTerm}_${className}_${subject.trim().replace(/[^A-Za-z0-9_-]+/g, "_")}_template.json`;
+    res.set({
+      "Content-Type": "application/json; charset=utf-8",
+      "Content-Disposition": `attachment; filename="${filename}"`,
+    });
+    return res.send(JSON.stringify(template, null, 2));
+  } catch (error) {
+    console.error("JSON exam template creation failed:", error);
+    return res.status(500).json({ success: false, message: "The JSON template could not be created." });
+  }
+});
+
+async function persistExamPaperWithSubjectCheck(details) {
+  return new Promise((resolve, reject) => {
+    ensureSubjectForClass(details.studentClass, details.subject, async (error, isRegistered) => {
+      if (error) {
+        console.error("Exam paper subject validation failed:", error);
+        return reject(Object.assign(new Error("The subject could not be verified."), { status: 500 }));
+      }
+      if (!isRegistered) {
+        return reject(Object.assign(
+          new Error("That subject is not registered for the selected class level. Add it on the Subjects page first."),
+          { status: 400 }
+        ));
+      }
+      try {
+        resolve(await saveExamPaper(details));
+      } catch (saveError) {
+        reject(Object.assign(saveError, { status: 400 }));
+      }
+    });
+  });
+}
 
 app.post("/admin/upload-image", requireSuperadmin, upload.single("exam_image"), (req, res) => {
   if (req.file) res.json({ imageUrl: req.file.filename });
   else res.status(400).json({ error: "Upload failed" });
 });
 
+app.post("/setter/new/api/upload-image", requireStaff, upload.single("exam_image"), (req, res) => {
+  if (req.file) {
+    return res.json({ success: true, imageUrl: req.file.filename });
+  }
+  return res.status(400).json({ success: false, message: "Upload failed." });
+});
+
 app.get("/admin/api/results-data", requireSuperadmin, (req, res) => {
-  const { class: studentClass, subject } = req.query;
+  const { class: studentClass, subject, term } = req.query;
+  if (!["First_term", "Second_term", "Third_term"].includes(term)) {
+    return res.status(400).json({
+      success: false,
+      message: "Choose a valid examination term.",
+    });
+  }
   ensureSubjectForClass(studentClass, subject, (subjectErr, isRegistered) => {
     if (subjectErr) {
       console.error("Results subject validation failed:", subjectErr);
@@ -1658,16 +4282,33 @@ app.get("/admin/api/results-data", requireSuperadmin, (req, res) => {
         s.admission_no,
         s.surname,
         s.class,
+        r.id AS result_id,
         r.score,
         r.total,
-        r.weighted_score
+        r.weighted_score,
+        r.student_name,
+        r.paper_term,
+        r.timestamp,
+        CASE
+          WHEN r.answer_details IS NOT NULL AND r.integrity_signature IS NOT NULL THEN 1
+          ELSE 0
+        END AS answer_available
       FROM students s
-      LEFT JOIN results r ON s.admission_no = r.admission_no AND r.subject = ? COLLATE NOCASE
+      LEFT JOIN results r ON r.id = (
+        SELECT candidate.id
+        FROM results AS candidate
+        WHERE candidate.admission_no = s.admission_no
+          AND candidate.class = s.class
+          AND candidate.subject = ? COLLATE NOCASE
+          AND (candidate.paper_term = ? OR candidate.paper_term IS NULL OR candidate.paper_term = '')
+        ORDER BY candidate.timestamp DESC, candidate.id DESC
+        LIMIT 1
+      )
       WHERE s.class = ?
       ORDER BY s.surname ASC
   `;
 
-    db.all(query, [subject, studentClass], (err, rows) => {
+    db.all(query, [subject, term, studentClass], (err, rows) => {
       if (err) {
         console.error("Results data query failed:", err);
         return res.status(500).json({ success: false, message: "Results could not be loaded." });
@@ -1676,6 +4317,277 @@ app.get("/admin/api/results-data", requireSuperadmin, (req, res) => {
     });
   });
 });
+
+app.get("/admin/api/student-scorecard/:resultId", requireSuperadmin, async (req, res) => {
+  const resultId = Number(req.params.resultId);
+  const requestedTerm = String(req.query.term || "");
+  const requestedClass = String(req.query.class || "");
+  const requestedSubject = String(req.query.subject || "");
+  if (!Number.isSafeInteger(resultId) || resultId < 1 ||
+      !["First_term", "Second_term", "Third_term"].includes(requestedTerm) ||
+      !subjectLevelForClass(requestedClass) ||
+      !subjectNameIsValid(requestedSubject)) {
+    return res.status(400).json({
+      success: false,
+      message: "Choose a valid student result and report term.",
+    });
+  }
+
+  try {
+    const result = await getDb(
+      `SELECT r.*, s.surname AS student_surname
+       FROM results AS r
+       LEFT JOIN students AS s ON s.admission_no = r.admission_no
+       WHERE r.id = ?`,
+      [resultId]
+    );
+    if (!result ||
+        result.class !== requestedClass ||
+        !subjectNamesMatch(result.subject, requestedSubject)) {
+      return res.status(404).json({
+        success: false,
+        message: "That result is not part of the selected class and subject.",
+      });
+    }
+    if (!result.answer_details || !result.integrity_signature) {
+      return res.status(410).json({
+        success: false,
+        code: "ANSWER_DETAILS_UNAVAILABLE",
+        message: "Question-level answers were not retained for this older submission. Its score remains unchanged.",
+      });
+    }
+    if (result.paper_term && result.paper_term !== requestedTerm) {
+      return res.status(409).json({
+        success: false,
+        code: "TERM_MISMATCH",
+        message: `This exam was recorded as ${result.paper_term.replace("_", " ")}. Select that term to export its answer audit.`,
+      });
+    }
+
+    let details;
+    try {
+      details = JSON.parse(result.answer_details);
+    } catch (error) {
+      throw new Error(`Saved answer audit JSON is invalid: ${error.message}`);
+    }
+    if (details.version !== 1 ||
+        !Array.isArray(details.answers) ||
+        details.answers.some((row) =>
+          !Array.isArray(row) ||
+          row.length !== SCORECARD_HEADERS.length ||
+          row.some((value) => typeof value !== "string")
+        )) {
+      throw new Error("Saved answer audit data has an invalid format.");
+    }
+
+    const studentName = result.student_name ||
+      result.student_surname ||
+      result.surname ||
+      "Student";
+    const metadata = {
+      resultId: result.id,
+      admissionNo: result.admission_no,
+      studentName,
+      studentClass: result.class,
+      term: result.paper_term || "",
+      subject: result.subject,
+      paperFilename: result.paper_filename || "",
+      submittedAt: result.timestamp,
+      rawScore: result.score,
+      totalQuestions: result.total,
+      weightedScore: result.weighted_score,
+    };
+    const expectedSignature = await signScorecard(metadata, details.answers);
+    if (!scorecardSignaturesMatch(result.integrity_signature, expectedSignature)) {
+      console.error(`Saved scorecard integrity verification failed for result ${result.id}.`);
+      return res.status(409).json({
+        success: false,
+        code: "RESULT_INTEGRITY_FAILED",
+        message: "The saved answer audit does not match its integrity signature. Do not export this result; contact the administrator.",
+      });
+    }
+
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "TLMPS Examination System";
+    workbook.subject = "Student answer audit";
+    workbook.title = `${studentName} ${result.class} ${requestedTerm} ${result.subject} exam`;
+    const answersSheet = workbook.addWorksheet("Answers");
+    answersSheet.addRow(SCORECARD_HEADERS);
+    answersSheet.addRows(details.answers);
+    answersSheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    answersSheet.getRow(1).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF3B1C56" },
+    };
+    answersSheet.views = [{ state: "frozen", ySplit: 1 }];
+    answersSheet.columns = [
+      { width: 10 },
+      { width: 60 },
+      { width: 55 },
+      { width: 55 },
+      { width: 18 },
+    ];
+    answersSheet.eachRow((row, rowNumber) => {
+      if (rowNumber > 1) row.alignment = { vertical: "top", wrapText: true };
+    });
+
+    const integritySheet = workbook.addWorksheet("Integrity");
+    integritySheet.addRows([
+      ["TLMPS signed student answer audit", "Version 1"],
+      ["Result ID", String(metadata.resultId)],
+      ["Admission Number", String(metadata.admissionNo)],
+      ["Student Name", String(metadata.studentName)],
+      ["Class", String(metadata.studentClass)],
+      ["Term", String(metadata.term)],
+      ["Subject", String(metadata.subject)],
+      ["Paper Filename", String(metadata.paperFilename)],
+      ["Submitted At", String(metadata.submittedAt)],
+      ["Raw Score", String(metadata.rawScore)],
+      ["Total Questions", String(metadata.totalQuestions)],
+      ["Weighted Score", String(metadata.weightedScore)],
+      ["HMAC-SHA256", result.integrity_signature],
+      ["Verification", "Use Results Manager > Verify signed scorecard to check for edits."],
+    ]);
+    integritySheet.getColumn(1).width = 28;
+    integritySheet.getColumn(2).width = 90;
+    integritySheet.getColumn(1).font = { bold: true };
+    integritySheet.getRow(13).font = { bold: true };
+
+    const safePart = (value) => String(value)
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^A-Za-z0-9-]+/g, "_")
+      .replace(/^_+|_+$/g, "");
+    const fileName = [
+      safePart(studentName),
+      safePart(result.class),
+      safePart(requestedTerm),
+      safePart(result.subject),
+      "exam.xlsx",
+    ].join("_");
+    const file = await workbook.xlsx.writeBuffer();
+    res.set({
+      "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "Content-Disposition": `attachment; filename="${fileName}"`,
+    });
+    return res.send(Buffer.from(file));
+  } catch (error) {
+    console.error("Student answer scorecard export failed:", error);
+    return res.status(500).json({
+      success: false,
+      message: "The signed student answer scorecard could not be created.",
+    });
+  }
+});
+
+app.post(
+  "/admin/api/verify-scorecard",
+  requireSuperadmin,
+  scorecardUpload.single("scorecard"),
+  async (req, res) => {
+    if (!req.file || path.extname(req.file.originalname).toLocaleLowerCase() !== ".xlsx") {
+      return res.status(400).json({
+        success: false,
+        message: "Choose an exported .xlsx scorecard file to verify.",
+      });
+    }
+
+    try {
+      const workbook = new ExcelJS.Workbook();
+      await workbook.xlsx.load(req.file.buffer);
+      const answersSheet = workbook.getWorksheet("Answers");
+      const integritySheet = workbook.getWorksheet("Integrity");
+      if (!answersSheet || !integritySheet) {
+        return res.status(400).json({
+          success: false,
+          message: "This workbook is missing the signed answer audit or Integrity sheet.",
+        });
+      }
+
+      const readTextCell = (cell) => {
+        const value = cell.value;
+        if (value === null || value === undefined) return "";
+        if (typeof value === "string" || typeof value === "number") return String(value);
+        throw new Error("The workbook contains a formula or unsupported cell value.");
+      };
+      const headers = SCORECARD_HEADERS.map((_, index) =>
+        readTextCell(answersSheet.getCell(1, index + 1))
+      );
+      if (headers.some((header, index) => header !== SCORECARD_HEADERS[index])) {
+        return res.status(400).json({
+          success: false,
+          message: "The workbook answer columns do not match a TLMPS signed scorecard.",
+        });
+      }
+
+      const answerRows = [];
+      for (let rowNumber = 2; rowNumber <= answersSheet.rowCount; rowNumber++) {
+        const row = answersSheet.getRow(rowNumber);
+        const values = SCORECARD_HEADERS.map((_, index) =>
+          readTextCell(row.getCell(index + 1))
+        );
+        if (values.every((value) => value === "")) continue;
+        if (row.cellCount > SCORECARD_HEADERS.length) {
+          for (let column = SCORECARD_HEADERS.length + 1; column <= row.cellCount; column++) {
+            if (readTextCell(row.getCell(column)) !== "") {
+              return res.status(400).json({
+                success: false,
+                message: "The workbook has unexpected answer columns.",
+              });
+            }
+          }
+        }
+        answerRows.push(values);
+      }
+
+      const integrityValues = new Map();
+      for (let rowNumber = 1; rowNumber <= integritySheet.rowCount; rowNumber++) {
+        const row = integritySheet.getRow(rowNumber);
+        const label = readTextCell(row.getCell(1));
+        if (label) integrityValues.set(label, readTextCell(row.getCell(2)));
+      }
+      const metadata = {
+        resultId: integrityValues.get("Result ID"),
+        admissionNo: integrityValues.get("Admission Number"),
+        studentName: integrityValues.get("Student Name"),
+        studentClass: integrityValues.get("Class"),
+        term: integrityValues.get("Term"),
+        subject: integrityValues.get("Subject"),
+        paperFilename: integrityValues.get("Paper Filename"),
+        submittedAt: integrityValues.get("Submitted At"),
+        rawScore: integrityValues.get("Raw Score"),
+        totalQuestions: integrityValues.get("Total Questions"),
+        weightedScore: integrityValues.get("Weighted Score"),
+      };
+      const signature = integrityValues.get("HMAC-SHA256");
+      if (integrityValues.get("TLMPS signed student answer audit") !== "Version 1" ||
+          Object.values(metadata).some((value) => value === undefined) ||
+          !signature) {
+        return res.status(400).json({
+          success: false,
+          message: "The workbook is missing required signed scorecard details.",
+        });
+      }
+
+      const expectedSignature = await signScorecard(metadata, answerRows);
+      const valid = scorecardSignaturesMatch(signature, expectedSignature);
+      return res.json({
+        success: true,
+        valid,
+        message: valid
+          ? "Signature valid. The exported answers and score details match the signed report."
+          : "Signature invalid. The report has been changed or its contents do not match the signed export.",
+      });
+    } catch (error) {
+      console.error("Student scorecard verification failed:", error);
+      return res.status(400).json({
+        success: false,
+        message: "The file could not be read as a valid TLMPS scorecard workbook.",
+      });
+    }
+  }
+);
 app.get("/teacher-logout", (req, res) => {
   req.session.destroy(() => res.redirect("/teacher"));
 });
@@ -1715,26 +4627,32 @@ app.get("/dashboard", (req, res) => {
   const offeredSubjects = JSON.parse(student.subjects || "[]");
   const level = subjectLevelForClass(student.class);
   db.all(
-    `SELECT subject, paper_file FROM active_exams WHERE class = ? AND is_active = 1`,
+    `SELECT subject, paper_id FROM active_exams WHERE class = ? AND is_active = 1`,
     [student.class],
     (err, activeRows) => {
       if (err) {
         console.error("Student active exam list load failed:", err);
         return res.status(500).send("Unable to load available examinations.");
       }
-      const activePapers = new Map(
-        (activeRows || []).map((row) => [row.subject.toLocaleLowerCase(), row])
-      );
-      const activeSubjects = (activeRows || []).map((row) => row.subject);
+      const activePapers = (activeRows || []).map((row) => ({
+        subject: row.subject,
+        paperId: row.paper_id,
+      }));
       db.all(
-        `SELECT subject FROM completed_exams WHERE admission_no = ? AND class = ?`,
+        `SELECT subject, paper_id FROM completed_exams WHERE admission_no = ? AND class = ?`,
         [student.admission_no, student.class],
         (err, doneRows) => {
           if (err) {
             console.error("Student completed exam list load failed:", err);
             return res.status(500).send("Unable to load completed examinations.");
           }
-          const finishedSubjects = (doneRows || []).map((r) => r.subject);
+          const finishedPaperIds = new Set(
+            (doneRows || []).map((row) => row.paper_id).filter(Boolean)
+          );
+          const legacyFinishedSubjects = new Set(
+            (doneRows || []).filter((row) => !row.paper_id)
+              .map((row) => row.subject.toLocaleLowerCase())
+          );
           db.all(
             `SELECT name FROM subject_catalog WHERE level_category = ?`,
             [level],
@@ -1746,20 +4664,18 @@ app.get("/dashboard", (req, res) => {
               const normalizedOffered = new Set(
                 offeredSubjects.map((subject) => String(subject).toLocaleLowerCase())
               );
-              const normalizedFinished = new Set(
-                finishedSubjects.map((subject) => String(subject).toLocaleLowerCase())
-              );
               const registeredSubjects = new Set(
                 catalogRows.map((row) => row.name.toLocaleLowerCase())
               );
-              const eligibleSubjects = activeSubjects.filter((subject) => {
+              const eligiblePapers = activePapers.filter(({ subject, paperId }) => {
                 const normalized = subject.toLocaleLowerCase();
                 return normalizedOffered.has(normalized) &&
                   registeredSubjects.has(normalized) &&
-                  !normalizedFinished.has(normalized);
+                  !legacyFinishedSubjects.has(normalized) &&
+                  !finishedPaperIds.has(paperId);
               });
               db.all(
-                `SELECT subject, duration_ms FROM exam_attempts
+                `SELECT subject, duration_ms, paper_id FROM exam_attempts
                  WHERE admission_no = ? AND class = ?`,
                 [student.admission_no, student.class],
                 (attemptErr, attemptRows) => {
@@ -1770,13 +4686,15 @@ app.get("/dashboard", (req, res) => {
                   const attemptBySubject = new Map(
                     attemptRows.map((attempt) => [attempt.subject.toLocaleLowerCase(), attempt])
                   );
-                  const availableExams = eligibleSubjects.map((subject) => {
-                    const attempt = attemptBySubject.get(subject.toLocaleLowerCase());
+                  const availableExams = eligiblePapers.map(({ subject, paperId }) => {
+                    const savedAttempt = attemptBySubject.get(subject.toLocaleLowerCase());
+                    const attempt = savedAttempt?.paper_id === paperId ? savedAttempt : null;
                     try {
-                      const activePaper = activePapers.get(subject.toLocaleLowerCase());
-                      const paper = loadExamPaper(student.class, subject, activePaper?.paper_file);
+                      const paper = loadExamPaper(student.class, subject, null, paperId);
                       return {
                         subject,
+                        paperId,
+                        term: paper.examData.term || examTermFromFilename(paper.fileName),
                         durationMinutes: attempt
                           ? attempt.duration_ms / 60000
                           : paper.durationMinutes,
@@ -1787,7 +4705,7 @@ app.get("/dashboard", (req, res) => {
                         `Student dashboard exam paper lookup failed for ${student.class} ${subject}:`,
                         paperErr
                       );
-                      return { subject, unavailable: true };
+                      return { subject, paperId, unavailable: true };
                     }
                   });
                   res.render("dashboard", { student, availableExams });
@@ -1805,7 +4723,7 @@ app.get("/logout", (req, res) => {
   req.session.destroy(() => res.redirect("/"));
 });
 
-app.post("/api/save-answers", (req, res) => {
+app.post("/api/save-answers", async (req, res) => {
   if (!req.session.student) {
     return res.status(401).json({
       success: false,
@@ -1826,16 +4744,6 @@ app.post("/api/save-answers", (req, res) => {
   }
   const student = req.session.student;
   const studentClass = student.class;
-  const timerKey = `start_${subject}_${studentClass}`;
-  const durationKey = `duration_${subject}`;
-  if (!req.session[timerKey] || !req.session[durationKey]) {
-    return res.status(403).json({
-      success: false,
-      code: "EXAM_NOT_STARTED",
-      message: "Answers cannot be saved because this examination was not started from the dashboard.",
-      action: "Return to the dashboard and start the examination again.",
-    });
-  }
 
   if (!studentAnswers || typeof studentAnswers !== "object" || Array.isArray(studentAnswers)) {
     return res.status(400).json({
@@ -1863,254 +4771,262 @@ app.post("/api/save-answers", (req, res) => {
     });
   }
 
-  req.session[`answers_${subject}_${studentClass}`] = studentAnswers;
-  req.session[`flags_${subject}_${studentClass}`] = flags;
-  db.run(
-    `UPDATE exam_attempts
-     SET answers = ?, flags = ?, current_index = ?, updated_at = ?
-     WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
-    [
-      JSON.stringify(studentAnswers),
-      JSON.stringify(flags),
-      currentIndex,
-      Date.now(),
-      student.admission_no,
-      studentClass,
-      subject,
-    ],
-    function (err) {
-      if (err) {
-        console.error("Student exam progress save failed:", err);
-        return res.status(500).json({
-          success: false,
-          code: "PROGRESS_SAVE_FAILED",
-          message: "Your answers and flags could not be saved to the examination record.",
-          action: "Keep the examination open and restore the network connection before continuing.",
-        });
-      }
-      if (!this.changes) {
-        return res.status(403).json({
-          success: false,
-          code: "EXAM_ATTEMPT_NOT_FOUND",
-          message: "This examination progress record could not be found.",
-          action: "Return to the dashboard and reopen the examination.",
-        });
-      }
-      res.json({ success: true });
+  try {
+    const savedAt = Date.now();
+    const update = await runDb(
+      `UPDATE exam_attempts
+       SET answers = ?, flags = ?, current_index = ?, updated_at = ?
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE
+         AND started_at + duration_ms > ?`,
+      [
+        JSON.stringify(studentAnswers),
+        JSON.stringify(flags),
+        currentIndex,
+        savedAt,
+        student.admission_no,
+        studentClass,
+        subject,
+        savedAt,
+      ]
+    );
+    if (update.changes) {
+      req.session[`answers_${subject}_${studentClass}`] = studentAnswers;
+      req.session[`flags_${subject}_${studentClass}`] = flags;
+      logAttemptEvent(
+        student.admission_no,
+        studentClass,
+        subject,
+        null,
+        "answer_save",
+        `answers=${Object.keys(studentAnswers).length};flags=${flags.length}`
+      );
+      return res.json({ success: true });
     }
-  );
+
+    const attempt = await getDb(
+      `SELECT started_at, duration_ms, paper_id FROM exam_attempts
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+      [student.admission_no, studentClass, subject]
+    );
+    if (attempt && Date.now() >= attempt.started_at + attempt.duration_ms) {
+      await finalizeExamAttempt(student.admission_no, studentClass, subject);
+      return res.status(403).json({
+        success: false,
+        code: "EXAM_EXPIRED",
+        message: "The examination deadline has passed. Only answers saved before the deadline were submitted.",
+        action: "Return to the dashboard to view your examination status.",
+      });
+    }
+    const activeExam = await getDb(
+      `SELECT paper_id FROM active_exams
+       WHERE subject = ? COLLATE NOCASE AND class = ? AND is_active = 1`,
+      [subject, studentClass]
+    );
+    const completionPaperId = attempt?.paper_id || activeExam?.paper_id || null;
+    const completed = await getDb(
+      `SELECT 1 FROM completed_exams
+       WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+         AND (paper_id = ? OR paper_id IS NULL)`,
+      [student.admission_no, subject, studentClass, completionPaperId]
+    );
+    if (completed) {
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_SUBMITTED",
+        message: "This examination has already been submitted.",
+        action: "Return to the student dashboard.",
+      });
+    }
+    return res.status(403).json({
+      success: false,
+      code: "EXAM_ATTEMPT_NOT_FOUND",
+      message: "This examination progress record could not be found.",
+      action: "Return to the dashboard and reopen the examination.",
+    });
+  } catch (error) {
+    console.error("Student exam progress save failed:", error);
+    return res.status(500).json({
+      success: false,
+      code: "PROGRESS_SAVE_FAILED",
+      message: "Your answers and flags could not be saved to the examination record.",
+      action: "Keep the examination open and restore the network connection before continuing.",
+    });
+  }
 });
 
-app.post("/submit-results", (req, res) => {
+app.post("/submit-results", async (req, res) => {
   if (!req.session.student) {
     return res.status(401).json({
       success: false,
       code: "LOGIN_REQUIRED",
       message: "Your student login session has ended.",
-      action: "Return to the login page, log in again, and contact the administrator if the examination should remain available.",
+      action: "Return to the login page and log in again.",
     });
   }
 
-  const { subject } = req.body;
-  let { studentAnswers } = req.body;
+  const { subject, studentAnswers } = req.body;
   const student = req.session.student;
   const studentClass = student.class;
-
-  // --- SECURITY LAYER: SERVER-SIDE TIME CHECK ---
-  const timerKey = `start_${subject}_${studentClass}`;
-  const durationKey = `duration_${subject}`;
-
-  const startTime = req.session[timerKey];
-  const duration = req.session[durationKey];
-
-  if (!startTime || !duration) {
-    return res.status(403).json({
+  if (typeof subject !== "string" || !subject.trim()) {
+    return res.status(400).json({
       success: false,
-      code: "EXAM_NOT_STARTED",
-      message: "This examination was not started from the student dashboard.",
-      action: "Return to the dashboard, confirm that the examination is active, and start it again.",
+      code: "INVALID_SUBJECT",
+      message: "The examination subject is missing.",
+      action: "Return to the dashboard and reopen the correct examination.",
     });
   }
 
-  const offeredSubjects = JSON.parse(student.subjects || "[]");
-  if (!Array.isArray(offeredSubjects) || !offeredSubjects.some((name) => subjectNamesMatch(name, subject))) {
+  let offeredSubjects;
+  try {
+    offeredSubjects = JSON.parse(student.subjects || "[]");
+  } catch (error) {
+    console.error("Student subject list is invalid during submission:", error);
+    return res.status(500).json({
+      success: false,
+      code: "STUDENT_RECORD_INVALID",
+      message: "Your subject registration could not be verified.",
+      action: "Contact the administrator before retrying.",
+    });
+  }
+  if (!Array.isArray(offeredSubjects) ||
+      !offeredSubjects.some((name) => subjectNamesMatch(name, subject))) {
     return res.status(403).json({
       success: false,
       code: "SUBJECT_NOT_OFFERED",
       message: "This subject is not assigned to your student record.",
-      action: "Contact the administrator to confirm your subject registration, then refresh the dashboard.",
+      action: "Contact the administrator to confirm your subject registration.",
     });
   }
 
-  db.get(
-    `SELECT is_active FROM active_exams WHERE subject = ? AND class = ?`,
-    [subject, studentClass],
-    (activeErr, activeExam) => {
-      if (activeErr) return res.status(500).json({ success: false, message: "Database error." });
-      if (!activeExam || activeExam.is_active !== 1) {
-        return res.status(403).json({
-          success: false,
-          code: "EXAM_INACTIVE",
-          message: "This examination is not currently active.",
-          action: "Return to the dashboard and wait for the administrator to activate the examination.",
-        });
-      }
-
-      db.get(
-        `SELECT 1 FROM completed_exams
-         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-        [student.admission_no, subject, studentClass],
-        (completedErr, completed) => {
-          if (completedErr) return res.status(500).json({ success: false, message: "Database error." });
-          if (completed) {
-            return res.status(409).json({
-              success: false,
-              code: "ALREADY_SUBMITTED",
-              message: "This examination already has a saved submission.",
-              action: "Return to the student dashboard. Do not submit this subject again.",
-            });
-          }
-
-          const now = Date.now();
-          if (now - startTime > duration) {
-            console.log(`Automatic submission at expiry for ${student.surname} (${student.admission_no})`);
-          }
-
-          processSubmission();
-        }
-      );
-    }
-  );
-
-  function processSubmission() {
-    try {
-    if (!studentAnswers || typeof studentAnswers !== "object" || Array.isArray(studentAnswers)) {
-      studentAnswers = req.session[`answers_${subject}_${studentClass}`] || {};
-    }
-    const fileName =
-      req.session[`paper_${subject}_${studentClass}`] ||
-      findExamFileName(studentClass, subject);
-
-    if (!fileName)
-      return res
-        .status(404)
-        .json({
-          success: false,
-          code: "EXAM_FILE_MISSING",
-          message: "The examination file for this subject and class could not be found.",
-          action: "Do not close the page. Tell the administrator that the subject paper is missing, then wait for it to be restored.",
-        });
-
-    const examData = loadExamPaper(studentClass, subject, fileName).examData;
-
-    let rawScore = 0;
-    examData.questions.forEach((q, idx) => {
-      if (studentAnswers[idx] !== undefined && studentAnswers[idx] !== null) {
-        if (parseInt(studentAnswers[idx]) === q.correct) {
-          rawScore++;
-        }
-      }
-    });
-
-    const weightedScore = Math.round(
-      (rawScore / examData.questions.length) * 30
+  try {
+    const attempt = await getDb(
+      `SELECT started_at, duration_ms, paper_id FROM exam_attempts
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+      [student.admission_no, studentClass, subject]
     );
-
-    db.serialize(() => {
-      db.run("BEGIN IMMEDIATE");
-      db.run(
-        `INSERT OR IGNORE INTO completed_exams (admission_no, subject, class) VALUES (?, ?, ?)`,
-        [student.admission_no, subject, studentClass],
-        function(completedInsertErr) {
-          if (completedInsertErr) {
-            db.run("ROLLBACK");
-            console.error(completedInsertErr);
-            return res.status(500).json({
-              success: false,
-              code: "DATABASE_WRITE_FAILED",
-              message: "The server could not create the completed-examination record.",
-              action: "Keep this page open and try submitting again after the network connection is restored.",
-            });
-          }
-          if (this.changes !== 1) {
-            db.run("ROLLBACK");
-              return res.status(409).json({
-                success: false,
-                code: "ALREADY_SUBMITTED",
-                message: "This examination already has a saved submission.",
-                action: "Return to the student dashboard. Do not submit this subject again.",
-              });
-          }
-
-          db.run(
-            `INSERT INTO results (admission_no, surname, class, subject, score, total, weighted_score) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [
-              student.admission_no,
-              student.surname,
-              studentClass,
-              subject,
-              rawScore,
-              examData.questions.length,
-              weightedScore,
-            ],
-            (resultErr) => {
-              if (resultErr) {
-                db.run("ROLLBACK");
-                console.error(resultErr);
-                return res.status(500).json({
-                  success: false,
-                  code: "RESULT_WRITE_FAILED",
-                  message: "The examination answers could not be saved in the result database.",
-                  action: "Keep this page open and retry. If it fails again, tell the administrator not to deactivate or reset the examination.",
-                });
-              }
-              db.run(
-                `DELETE FROM exam_attempts
-                 WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-                [student.admission_no, subject, studentClass],
-                (attemptDeleteErr) => {
-                  if (attemptDeleteErr) {
-                    db.run("ROLLBACK");
-                    console.error("Submitted exam attempt cleanup failed:", attemptDeleteErr);
-                    return res.status(500).json({
-                      success: false,
-                      code: "ATTEMPT_CLEANUP_FAILED",
-                      message: "The result was saved, but examination progress cleanup failed.",
-                      action: "Contact the administrator before attempting this subject again.",
-                    });
-                  }
-                  db.run("COMMIT", (commitErr) => {
-                    if (commitErr) {
-                      db.run("ROLLBACK");
-                      console.error("Exam result transaction commit failed:", commitErr);
-                      return res.status(500).json({
-                        success: false,
-                        code: "RESULT_COMMIT_FAILED",
-                        message: "The examination result could not be finalized.",
-                        action: "Keep this page open and retry submission.",
-                      });
-                    }
-                    delete req.session[timerKey];
-                    delete req.session[durationKey];
-                    db.run(`DELETE FROM active_sessions WHERE admission_no = ?`, [student.admission_no]);
-                    res.json({ success: true, score: weightedScore });
-                  });
-                }
-              );
-            }
-          );
-        }
+    if (!attempt) {
+      const activeExam = await getDb(
+        `SELECT paper_id FROM active_exams
+         WHERE subject = ? COLLATE NOCASE AND class = ? AND is_active = 1`,
+        [subject, studentClass]
       );
-    });
-    } catch (err) {
-    console.error(err);
-    res.status(500).json({
+      const completionPaperId = activeExam?.paper_id || null;
+      const completed = await getDb(
+        `SELECT 1 FROM completed_exams
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR paper_id IS NULL)`,
+        [student.admission_no, subject, studentClass, completionPaperId]
+      );
+      if (completed) {
+        return res.status(409).json({
+          success: false,
+          code: "ALREADY_SUBMITTED",
+          message: "This examination already has a saved submission.",
+          action: "Return to the student dashboard.",
+        });
+      }
+      return res.status(403).json({
+        success: false,
+        code: "EXAM_NOT_STARTED",
+        message: "This examination was not started from the student dashboard.",
+        action: "Return to the dashboard and start the examination again.",
+      });
+    }
+
+    if (Date.now() >= attempt.started_at + attempt.duration_ms) {
+      const result = await finalizeExamAttempt(student.admission_no, studentClass, subject);
+      if (result?.score !== undefined) {
+        delete req.session[`start_${subject}_${studentClass}`];
+        delete req.session[`duration_${subject}`];
+        return res.json({ success: true, score: result.score, automatic: true });
+      }
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_SUBMITTED",
+        message: "This examination has already been finalized.",
+        action: "Return to the student dashboard.",
+      });
+    }
+
+    if (!studentAnswers || typeof studentAnswers !== "object" || Array.isArray(studentAnswers)) {
+      return res.status(400).json({
+        success: false,
+        code: "INVALID_ANSWERS",
+        message: "The submitted answer data is not in the expected format.",
+        action: "Return to the examination and review your selected answers.",
+      });
+    }
+
+    const activeExam = await getDb(
+      `SELECT is_active FROM active_exams WHERE subject = ? COLLATE NOCASE AND class = ?`,
+      [subject, studentClass]
+    );
+    if (!activeExam || activeExam.is_active !== 1) {
+      return res.status(403).json({
+        success: false,
+        code: "EXAM_INACTIVE",
+        message: "This examination is not currently active.",
+        action: "Return to the dashboard and contact the administrator.",
+      });
+    }
+
+    const submittedAt = Date.now();
+    const save = await runDb(
+      `UPDATE exam_attempts SET answers = ?, updated_at = ?
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE
+         AND started_at + duration_ms > ?`,
+      [
+        JSON.stringify(studentAnswers),
+        submittedAt,
+        student.admission_no,
+        studentClass,
+        subject,
+        submittedAt,
+      ]
+    );
+    if (!save.changes) {
+      const result = await finalizeExamAttempt(student.admission_no, studentClass, subject);
+      if (result?.score !== undefined) {
+        return res.json({ success: true, score: result.score, automatic: true });
+      }
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_SUBMITTED",
+        message: "This examination has already been finalized.",
+        action: "Return to the student dashboard.",
+      });
+    }
+
+    const result = await finalizeExamAttempt(student.admission_no, studentClass, subject);
+    if (result?.score === undefined) {
+      return res.status(409).json({
+        success: false,
+        code: "ALREADY_SUBMITTED",
+        message: "This examination has already been finalized.",
+        action: "Return to the student dashboard.",
+      });
+    }
+    delete req.session[`start_${subject}_${studentClass}`];
+    delete req.session[`duration_${subject}`];
+    delete req.session[`answers_${subject}_${studentClass}`];
+    delete req.session[`flags_${subject}_${studentClass}`];
+    logAttemptEvent(
+      student.admission_no,
+      studentClass,
+      subject,
+      attempt.paper_id,
+      "manual_submission",
+      "finalized"
+    );
+    return res.json({ success: true, score: result.score });
+  } catch (error) {
+    console.error("Exam submission processing failed:", error);
+    return res.status(500).json({
       success: false,
       code: "SUBMISSION_PROCESS_FAILED",
-      message: "The server could not process the submitted answers.",
-      action: "Keep this page open and retry submission. If the problem continues, restore the Wi-Fi connection and inform the administrator.",
+      message: "The server could not finalize the examination.",
+      action: "Keep this page open and retry. Contact the administrator if the problem continues.",
     });
-    }
   }
 });
 // --- ADMIN CONTROL API ---
@@ -2138,18 +5054,36 @@ app.get("/admin/student-status/:adm", requireSuperadmin, (req, res) => {
 });
 
 app.get("/admin/api/submitted-students", requireSuperadmin, (req, res) => {
+  const rescueCutoff = new Date(Date.now() - STUDENT_RESCUE_WINDOW_MS)
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", " ");
   db.all(
     `SELECT completed_exams.admission_no,
             students.surname,
             students.class AS student_class,
             completed_exams.class AS exam_class,
-            completed_exams.subject
+            completed_exams.subject,
+            recent_result.paper_term
      FROM completed_exams
      LEFT JOIN students ON students.admission_no = completed_exams.admission_no
+     INNER JOIN (
+       SELECT admission_no, subject, class, paper_id,
+              MAX(timestamp) AS submitted_at, MAX(paper_term) AS paper_term
+       FROM results
+       GROUP BY admission_no, subject, class, paper_id
+     ) AS recent_result
+       ON recent_result.admission_no = completed_exams.admission_no
+      AND recent_result.subject = completed_exams.subject COLLATE NOCASE
+      AND recent_result.class = completed_exams.class
+      AND (recent_result.paper_id = completed_exams.paper_id
+           OR (recent_result.paper_id IS NULL AND completed_exams.paper_id IS NULL))
+     WHERE datetime(recent_result.submitted_at) >= datetime(?)
      ORDER BY students.surname COLLATE NOCASE,
               completed_exams.admission_no COLLATE NOCASE,
               completed_exams.class,
               completed_exams.subject COLLATE NOCASE`,
+    [rescueCutoff],
     (err, rows) => {
       if (err) {
         console.error("Submitted student list load failed:", err);
@@ -2169,6 +5103,7 @@ app.get("/admin/api/submitted-students", requireSuperadmin, (req, res) => {
         studentsByAdmission.get(row.admission_no).finishedExams.push({
           subject: row.subject,
           class: row.exam_class || row.student_class || "—",
+          term: row.paper_term,
         });
       });
       res.json([...studentsByAdmission.values()]);
@@ -2219,44 +5154,89 @@ app.post("/admin/reset-student", requireSuperadmin, async (req, res) => {
   }
 });
 
-//pinging API for live exam status
+app.post("/api/ping", async (req, res) => {
+  const student = req.session.student;
+  if (!student) return res.sendStatus(401);
 
-// The "Heartbeat" - Students call this while writing
-app.post("/api/ping", (req, res) => {
-  if (req.session.student) {
-    const { admission_no, surname } = req.session.student;
-    const { subject } = req.body;
-
-    // UPSERT into active_sessions
-    const now = Date.now();
-    db.run(`INSERT INTO active_sessions (admission_no, surname, subject, lastSeen) VALUES (?, ?, ?, ?)
-            ON CONFLICT(admission_no) DO UPDATE SET lastSeen = ?, subject = ?`,
-            [admission_no, surname, subject || "Exam", now, now, subject || "Exam"]);
+  const { subject } = req.body;
+  if (typeof subject !== "string" || !subject.trim()) {
+    return res.status(400).json({ success: false, message: "The examination subject is missing." });
   }
-  res.sendStatus(200);
+
+  try {
+    const attempt = await getDb(
+      `SELECT started_at, duration_ms FROM exam_attempts
+       WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
+      [student.admission_no, student.class, subject]
+    );
+    if (!attempt) {
+      return res.status(409).json({ success: false, code: "EXAM_NOT_ACTIVE" });
+    }
+    const now = Date.now();
+    if (now >= attempt.started_at + attempt.duration_ms) {
+      await finalizeExamAttempt(student.admission_no, student.class, subject);
+      return res.status(409).json({ success: false, code: "EXAM_EXPIRED" });
+    }
+
+    await runDb(
+      `INSERT INTO active_sessions
+       (admission_no, surname, subject, lastSeen, class, status)
+       VALUES (?, ?, ?, ?, ?, 'active')
+       ON CONFLICT(admission_no) DO UPDATE SET
+         surname = excluded.surname,
+         subject = excluded.subject,
+         lastSeen = excluded.lastSeen,
+         class = excluded.class,
+         status = 'active'`,
+      [student.admission_no, student.surname, subject, now, student.class]
+    );
+    return res.sendStatus(200);
+  } catch (error) {
+    console.error("Student examination heartbeat failed:", error);
+    return res.status(500).json({ success: false, message: "The live session heartbeat could not be recorded." });
+  }
 });
 
-// The Live Monitor Route (Updates your dashboard)
-// live viewing of exam page for superadmin only
-// --- LIVE MONITOR API ---
-app.get("/admin/api/live-status", requireSuperadmin, (req, res) => {
-
-  // We fetch students who have results but haven't been 'finalized'
-  // or simply the latest entries in the results table to see progress.
-  const query = `
-        SELECT admission_no, surname, subject as current_subject, score as answered, total as total_questions
-        FROM results
-        WHERE timestamp > datetime('now', '-30 minutes')
-        ORDER BY timestamp DESC
-    `;
-
-  db.all(query, [], (err, rows) => {
-    if (err) {
-      console.error("Live status query failed:", err);
-      return res.status(500).json({ error: "Unable to load live student activity." });
-    }
-    res.json(rows);
-  });
+app.get("/admin/api/live-status", requireSuperadmin, async (req, res) => {
+  const now = Date.now();
+  try {
+    const rows = await allDb(
+      `SELECT s.admission_no,
+              s.surname,
+              s.subject AS current_subject,
+              s.lastSeen,
+              CASE
+                WHEN s.status = 'completed' OR c.admission_no IS NOT NULL THEN 'Completed'
+                WHEN a.admission_no IS NULL OR s.lastSeen < ? THEN 'Disconnected'
+                ELSE 'Active'
+              END AS status
+       FROM active_sessions AS s
+       LEFT JOIN exam_attempts AS a
+         ON a.admission_no = s.admission_no
+        AND a.class = s.class
+        AND a.subject = s.subject COLLATE NOCASE
+       LEFT JOIN completed_exams AS c
+         ON c.admission_no = s.admission_no
+        AND c.class = s.class
+        AND c.subject = s.subject COLLATE NOCASE
+       WHERE s.lastSeen >= ?
+       ORDER BY CASE
+                  WHEN s.status = 'completed' OR c.admission_no IS NOT NULL THEN 2
+                  WHEN a.admission_no IS NULL OR s.lastSeen < ? THEN 1
+                  ELSE 0
+                END,
+                s.lastSeen DESC`,
+      [
+        now - LIVE_SESSION_TIMEOUT_MS,
+        now - 30 * 60 * 1000,
+        now - LIVE_SESSION_TIMEOUT_MS,
+      ]
+    );
+    return res.json(rows);
+  } catch (error) {
+    console.error("Live status query failed:", error);
+    return res.status(500).json({ error: "Unable to load live student activity." });
+  }
 });
 
 // --- EXCEL FOLDER SAVER ---
@@ -2341,6 +5321,7 @@ app.get("/start-exam/:subject", (req, res) => {
   if (!req.session.student) return res.redirect("/");
 
   const subject = req.params.subject;
+  const requestedPaperId = req.query.paperId;
   const studentClass = req.session.student.class;
   const offeredSubjects = JSON.parse(req.session.student.subjects || "[]");
   if (!Array.isArray(offeredSubjects) || !offeredSubjects.some((name) => subjectNamesMatch(name, subject))) {
@@ -2355,49 +5336,77 @@ app.get("/start-exam/:subject", (req, res) => {
     if (!isRegistered) return res.status(403).send("This subject is no longer registered for your class.");
 
     db.get(
-      `SELECT is_active, paper_file FROM active_exams WHERE subject = ? COLLATE NOCASE AND class = ?`,
+      `SELECT is_active, paper_id FROM active_exams WHERE subject = ? COLLATE NOCASE AND class = ?`,
       [subject, studentClass],
       (activeErr, activeExam) => {
         if (activeErr) return res.status(500).send("Internal Server Error");
         if (!activeExam || activeExam.is_active !== 1) return res.status(403).send("This examination is not active.");
+        if (requestedPaperId && requestedPaperId !== activeExam.paper_id) {
+          return res.status(403).send("This examination paper is no longer active.");
+        }
         db.get(
           `SELECT 1 FROM completed_exams
-           WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-          [req.session.student.admission_no, subject, studentClass],
+           WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+             AND (paper_id = ? OR paper_id IS NULL)`,
+          [req.session.student.admission_no, subject, studentClass, activeExam.paper_id],
           (completedErr, completed) => {
             if (completedErr) return res.status(500).send("Internal Server Error");
             if (completed) return res.status(409).send("This examination has already been submitted.");
-            serveExam(activeExam.paper_file);
+            serveExam(activeExam.paper_id);
           }
         );
       }
     );
   });
 
-  function serveExam(activeFileName) {
-    let activePaper;
+  async function serveExam(paperId) {
+    let paper;
     try {
-      activePaper = loadExamPaper(studentClass, subject, activeFileName);
+      paper = loadExamPaper(studentClass, subject, null, paperId);
     } catch (err) {
       console.error("Student exam paper load failed:", err);
       return res.status(500).send("The examination paper could not be loaded. Contact the administrator.");
     }
 
     const now = Date.now();
-    const durationMs = activePaper.durationMinutes * 60 * 1000;
+    const durationMs = paper.durationMinutes * 60 * 1000;
     const student = req.session.student;
+    let bankVariant = null;
+    try {
+      bankVariant = await generateBankAttemptPaper(paperId, student, subject);
+    } catch (variantError) {
+      console.error("Bank attempt variant could not be generated:", variantError);
+      return res.status(400).send(variantError.message);
+    }
+    const snapshotPaper = bankVariant
+      ? { examData: { questions: bankVariant.questions } }
+      : paper;
     db.run(
       `INSERT OR IGNORE INTO exam_attempts
-       (admission_no, class, subject, started_at, duration_ms, answers, flags, updated_at, paper_file)
-       VALUES (?, ?, ?, ?, ?, '{}', '[]', ?, ?)`,
-      [student.admission_no, studentClass, subject, now, durationMs, now, activePaper.fileName],
+       (admission_no, class, subject, started_at, duration_ms, answers, flags, updated_at,
+        paper_snapshot, paper_filename, paper_term, paper_id)
+       VALUES (?, ?, ?, ?, ?, '{}', '[]', ?, ?, ?, ?, ?)`,
+      [
+        student.admission_no,
+        studentClass,
+        subject,
+        now,
+        durationMs,
+        now,
+        createPaperSnapshot(snapshotPaper),
+        paper.fileName,
+        paper.examData.term || examTermFromFilename(paper.fileName),
+        paperId || paper.examData.paperId || null,
+      ],
       (insertErr) => {
         if (insertErr) {
           console.error("Student exam attempt creation failed:", insertErr);
           return res.status(500).send("Unable to start or resume this examination.");
         }
         db.get(
-          `SELECT started_at, duration_ms, answers, flags, current_index, updated_at, paper_file FROM exam_attempts
+          `SELECT started_at, duration_ms, answers, flags, current_index, updated_at,
+                  paper_snapshot, paper_filename, paper_term
+           FROM exam_attempts
            WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE`,
           [student.admission_no, studentClass, subject],
           (attemptErr, attempt) => {
@@ -2406,72 +5415,89 @@ app.get("/start-exam/:subject", (req, res) => {
               return res.status(500).send("Unable to load your examination progress.");
             }
 
-            const attemptFileName = attempt.paper_file || activePaper.fileName;
-            let paper;
+            let savedAnswers;
+            let savedFlags;
             try {
-              paper = attemptFileName === activePaper.fileName
-                ? activePaper
-                : loadExamPaper(studentClass, subject, attemptFileName);
-            } catch (paperErr) {
-              console.error("Saved student attempt paper could not be loaded:", paperErr);
-              return res.status(500).send("Your saved examination paper could not be loaded. Contact the administrator.");
+              savedAnswers = JSON.parse(attempt.answers || "{}");
+              savedFlags = JSON.parse(attempt.flags || "[]");
+            } catch (progressErr) {
+              console.error("Student exam progress data is invalid:", progressErr);
+              return res.status(500).send("Your saved examination progress could not be read. Contact the administrator.");
             }
 
-            const renderAttempt = () => {
-              let savedAnswers;
-              let savedFlags;
+            const timeLeftMs = Math.max(
+              0,
+              attempt.duration_ms - (Date.now() - attempt.started_at)
+            );
+            if (timeLeftMs === 0) {
+              finalizeExamAttempt(student.admission_no, studentClass, subject)
+                .then(() => res.redirect("/dashboard"))
+                .catch((finalizeErr) => {
+                  console.error("Expired examination could not be finalized on resume:", finalizeErr);
+                  res.status(500).send("Your expired examination could not be finalized. Contact the administrator.");
+                });
+              return;
+            }
+
+            let questionSource = paper.examData.questions;
+            if (attempt.paper_snapshot) {
               try {
-                savedAnswers = JSON.parse(attempt.answers || "{}");
-                savedFlags = JSON.parse(attempt.flags || "[]");
-              } catch (progressErr) {
-                console.error("Student exam progress data is invalid:", progressErr);
-                return res.status(500).send("Your saved examination progress could not be read. Contact the administrator.");
-              }
-
-              const timerKey = `start_${subject}_${studentClass}`;
-              const durationKey = `duration_${subject}`;
-              req.session[timerKey] = attempt.started_at;
-              req.session[durationKey] = attempt.duration_ms;
-              req.session[`paper_${subject}_${studentClass}`] = attemptFileName;
-              req.session[`answers_${subject}_${studentClass}`] = savedAnswers;
-              req.session[`flags_${subject}_${studentClass}`] = savedFlags;
-              const timeLeftMs = Math.max(
-                0,
-                attempt.duration_ms - (Date.now() - attempt.started_at)
-              );
-              const safeQuestions = paper.examData.questions.map(({ text, options, image }) => ({
-                text,
-                options,
-                image: image || "",
-              }));
-
-              res.render("exam", {
-                student,
-                timeLeft: timeLeftMs,
-                savedAnswers,
-                savedFlags,
-                savedCurrentIndex: attempt.current_index,
-                progressUpdatedAt: attempt.updated_at,
-                exam: {
-                  subject,
-                  questions: safeQuestions,
-                  duration: attempt.duration_ms / 60000,
-                },
-              });
-            };
-
-            if (attempt.paper_file) return renderAttempt();
-            db.run(
-              `UPDATE exam_attempts SET paper_file = ?
-               WHERE admission_no = ? AND class = ? AND subject = ? COLLATE NOCASE
-                 AND (paper_file IS NULL OR paper_file = '')`,
-              [attemptFileName, student.admission_no, studentClass, subject],
-              (updateErr) => {
-                if (updateErr) {
-                  console.error("Student exam paper selection save failed:", updateErr);
-                  return res.status(500).send("Unable to save the selected paper for this examination attempt.");
+                const snapshot = JSON.parse(attempt.paper_snapshot);
+                if (!Array.isArray(snapshot.questions) || !snapshot.questions.length) {
+                  throw new Error("The stored exam paper snapshot has no questions.");
                 }
-                renderAttempt();
+                questionSource = snapshot.questions;
+              } catch (snapshotError) {
+                console.error("Student exam paper snapshot load failed:", snapshotError);
+                return res.status(500).send("Your saved examination paper could not be loaded.");
+              }
+            }
+            const safeQuestions = questionSource.map(({ text, options, image }) => ({
+              text,
+              options,
+              image: image || "",
+            }));
+            db.run(
+              `INSERT INTO active_sessions
+               (admission_no, surname, subject, lastSeen, class, status)
+               VALUES (?, ?, ?, ?, ?, 'active')
+               ON CONFLICT(admission_no) DO UPDATE SET
+                 surname = excluded.surname,
+                 subject = excluded.subject,
+                 lastSeen = excluded.lastSeen,
+                 class = excluded.class,
+                 status = 'active'`,
+              [student.admission_no, student.surname, subject, Date.now(), studentClass],
+              (sessionErr) => {
+                if (sessionErr) {
+                  console.error("Live exam session creation failed:", sessionErr);
+                  return res.status(500).send("Unable to create the live examination session.");
+                }
+                req.session[`start_${subject}_${studentClass}`] = attempt.started_at;
+                req.session[`duration_${subject}`] = attempt.duration_ms;
+                req.session[`answers_${subject}_${studentClass}`] = savedAnswers;
+                req.session[`flags_${subject}_${studentClass}`] = savedFlags;
+                logAttemptEvent(
+                  student.admission_no,
+                  studentClass,
+                  subject,
+                  attempt.paper_id,
+                  "exam_started_or_resumed",
+                  attempt.paper_snapshot ? "snapshot_reused" : "snapshot_created"
+                );
+                res.render("exam", {
+                  student,
+                  timeLeft: timeLeftMs,
+                  savedAnswers,
+                  savedFlags,
+                  savedCurrentIndex: attempt.current_index,
+                  progressUpdatedAt: attempt.updated_at,
+                  exam: {
+                    subject,
+                    questions: safeQuestions,
+                    duration: paper.durationMinutes,
+                  },
+                });
               }
             );
           }
@@ -2495,14 +5521,26 @@ app.use((err, req, res, next) => {
 ensureStaffSchema()
   .then(() => ensureCompletedExamsSchema())
   .then(() => ensureSubjectSchema())
-  .then(() => ensureExamPaperSelectionSchema())
+  .then(() => ensureActiveSessionsSchema())
+  .then(() => ensureAssessmentEvidenceSchema())
+  .then(() => ensureExamPapersSchema())
+  .then(() => ensureTermAwareExamSchema())
   .then(() => {
     app.listen(serverPort, "0.0.0.0", () => {
       console.log(`🚀 CBT V2 LIVE on LAN port ${serverPort}`);
     });
+    finalizeExpiredExamAttempts().catch((error) => {
+      console.error("Startup expired-examination scan failed:", error);
+    });
+    const finalizationTimer = setInterval(() => {
+      finalizeExpiredExamAttempts().catch((error) => {
+        console.error("Expired-examination scan failed:", error);
+      });
+    }, 5000);
+    finalizationTimer.unref();
   })
   .catch((err) => {
-    console.error("Application database migration failed; server was not started:", err);
+    console.error("Staff account database migration failed; server was not started:", err);
     db.close((closeErr) => {
       if (closeErr) console.error("Database close failed after migration error:", closeErr);
       process.exitCode = 1;

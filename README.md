@@ -362,7 +362,31 @@ The server uses local in-memory web sessions by default. Restarting the server s
 
 ## ✅ Tests
 
-The current `npm test` command is only a placeholder; it does not run a real automated test suite. For a basic startup check, run `npm start` and confirm the server reports that it is live on port 3000. Use a separate test database and fictional records for any practice imports or exam attempts.
+Run `npm test` for the automated traditional-exam unit tests. Run `npm start`, confirm the server reports that it is live on port 3000, and then open `http://localhost:3000/teacher`.
+
+Use fictional records for browser and import tests. Do not test on the live school database unless a backup and an approved change window are in place.
+
+## Backup and restore
+
+Create a verified SQLite backup while the school work is paused or after confirmation that no active exam write is in progress:
+
+```bash
+npm run backup
+```
+
+Backups are created in `backups/` and include a post-backup SQLite integrity check. Keep backups on a separate drive or secure removable media for the school LAN.
+
+Restore a backup only with explicit approval from the system owner. Stop the server, copy the chosen verified backup over `data/school.db`, and restart the server. Never restore a database while the server is writing to the live database.
+
+## LAN load check
+
+With the server running on the LAN computer, run:
+
+```bash
+LAN_TEST_USERS=20 LAN_TEST_URL=http://127.0.0.1:3000 npm run lan-load-test
+```
+
+Repeat with `LAN_TEST_USERS=50` and a LAN IP instead of `127.0.0.1` to test the actual school network. Record average response time, p95 response time, failures, and elapsed time. This lightweight test verifies HTTP concurrency only; it is not a substitute for a full exam, answer-save, reconnect, and submission test.
 
 ---
 
