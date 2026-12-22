@@ -282,6 +282,9 @@
       card.append(number, copy, actions);
       elements.questionList.appendChild(card);
     });
+    window.typesetMathSafely(elements.questionList).catch(error => {
+      console.error("Question list math typesetting failed:", error);
+    });
   }
 
   function moveQuestion(index, offset) {
@@ -394,6 +397,9 @@
       elements.previewContent.appendChild(article);
     });
     elements.previewDialog.showModal();
+    window.typesetMathSafely(elements.previewContent).catch(error => {
+      console.error("Question preview math typesetting failed:", error);
+    });
   }
 
   elements.addButton.addEventListener("click", addQuestion);

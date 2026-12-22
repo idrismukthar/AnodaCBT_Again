@@ -1,52 +1,112 @@
 <script>
+  document.documentElement.classList.add("admin-shell");
   if (localStorage.getItem("tlmps-admin-theme") === "dark") {
     document.documentElement.dataset.theme = "dark";
   }
 </script>
-<header class="topbar">
+<aside class="topbar admin-sidebar" aria-label="Administration sidebar">
   <a class="brand" href="<%= user.role === 'superadmin' ? '/admin' : '/setter' %>">
     <img src="/passports/tlmps_llogo.png" alt="TLMPS logo">
     <span class="brand-copy">
       <strong>The Leaders Memorial Private School</strong>
-      <span>Computer-Based Testing · <%= subtitle %></span>
+      <span>Computer-Based Testing</span>
     </span>
   </a>
+  <p class="sidebar-section-label">Workspace</p>
   <nav class="main-nav" aria-label="Administration">
     <% if (user.role === "superadmin") { %>
-      <a class="nav-link" href="/admin" <%= current === "control" ? 'aria-current="page"' : "" %>>Exam Control</a>
-      <a class="nav-link" href="/admin/live" <%= current === "live" ? 'aria-current="page"' : "" %>>Live Monitor</a>
-      <a class="nav-link" href="/admin/results" <%= current === "results" ? 'aria-current="page"' : "" %>>Results</a>
-      <a class="nav-link" href="/admin/subjects" <%= current === "subjects" ? 'aria-current="page"' : "" %>>Subjects</a>
-      <a class="nav-link" href="/admin/staff" <%= current === "staff" ? 'aria-current="page"' : "" %>>Staff Accounts</a>
+      <a class="nav-link" href="/admin" title="Exam Control" aria-label="Exam Control" <%= current === "control" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
+        <span>Exam Control</span>
+      </a>
+      <a class="nav-link" href="/admin/live" title="Live Monitor" aria-label="Live Monitor" <%= current === "live" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>
+        <span>Live Monitor</span>
+      </a>
+      <a class="nav-link" href="/admin/results" title="Results" aria-label="Results" <%= current === "results" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19V5M4 19h17"/><path d="m7 15 4-4 3 2 6-7"/></svg>
+        <span>Results</span>
+      </a>
+      <a class="nav-link" href="/admin/subjects" title="Subjects" aria-label="Subjects" <%= current === "subjects" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20M8 7h8M8 10h8"/></svg>
+        <span>Subjects</span>
+      </a>
+      <a class="nav-link" href="/admin/staff" title="Staff Accounts" aria-label="Staff Accounts" <%= current === "staff" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 20v-1.5a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4V20"/><circle cx="9.5" cy="7" r="4"/><path d="M17 11a4 4 0 0 0 0-8M21 20v-1.5a4 4 0 0 0-3-3.87"/></svg>
+        <span>Staff Accounts</span>
+      </a>
+      <a class="nav-link" href="/admin/audit" title="Audit trail" aria-label="Audit trail" <%= current === "audit" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span>Audit trail</span>
+      </a>
     <% } %>
-    <a class="nav-link" href="/question-bank" <%= current === "question-bank" ? 'aria-current="page"' : "" %>>Question bank</a>
-    <a class="nav-link" href="/setter" <%= current === "setter" ? 'aria-current="page"' : "" %>>Question Setter</a>
-    <a class="nav-link" href="/staff/account" <%= current === "account" ? 'aria-current="page"' : "" %>>My Account</a>
-    <button id="adminThemeToggle" class="nav-action theme-toggle" type="button" aria-pressed="false">
-      <span class="theme-toggle-icon" aria-hidden="true"></span>
+    <a class="nav-link" href="/question-bank" title="Question bank" aria-label="Question bank" <%= current === "question-bank" ? 'aria-current="page"' : "" %>>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20M8 7h8M8 10h6"/></svg>
+      <span>Question bank</span>
+    </a>
+    <a class="nav-link" href="/setter" title="Question Setter" aria-label="Question Setter" <%= current === "setter" ? 'aria-current="page"' : "" %>>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-1 10.7-10.7a2.1 2.1 0 0 0-3-3L5.5 16z"/><path d="M13 20h7"/></svg>
+      <span>Question Setter</span>
+    </a>
+    <a class="nav-link" href="/staff/account" title="My Account" aria-label="My Account" <%= current === "account" ? 'aria-current="page"' : "" %>>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>
+      <span>My Account</span>
+    </a>
+  </nav>
+  <div class="sidebar-footer">
+    <button id="adminThemeToggle" class="nav-action theme-toggle" type="button" aria-pressed="false" aria-label="Toggle color theme">
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <circle class="theme-sun" cx="12" cy="12" r="4"/>
+        <path class="theme-sun" d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/>
+        <path class="theme-moon" d="M20.2 15.4A8.5 8.5 0 0 1 8.6 3.8 8.5 8.5 0 1 0 20.2 15.4Z"/>
+      </svg>
       <span class="theme-toggle-label">Dark mode</span>
     </button>
-    <a class="nav-action" href="/teacher-logout">Sign Out</a>
-  </nav>
-</header>
+    <a class="nav-action sidebar-signout" href="/teacher-logout" title="Sign Out" aria-label="Sign Out">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+      <span>Sign Out</span>
+    </a>
+  </div>
+</aside>
+<div class="workspace-topbar">
+  <div class="workspace-topbar-copy">
+    <span class="workspace-topbar-kicker">TLMPS Admin Workspace</span>
+    <strong><%= subtitle %></strong>
+  </div>
+  <a class="workspace-signout" href="/teacher-logout">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg>
+    <span>Sign Out</span>
+  </a>
+</div>
 <script>
-  const adminThemeToggle = document.getElementById("adminThemeToggle");
-  const themeIcon = adminThemeToggle.querySelector(".theme-toggle-icon");
-  const themeLabel = adminThemeToggle.querySelector(".theme-toggle-label");
-
-  function updateAdminThemeButton(isDark) {
-    adminThemeToggle.setAttribute("aria-pressed", String(isDark));
+  (() => {
+    const themeToggle = document.getElementById("adminThemeToggle");
+    const themeLabel = themeToggle.querySelector(".theme-toggle-label");
+    const isDark = document.documentElement.dataset.theme === "dark";
+    themeToggle.setAttribute("aria-pressed", String(isDark));
     themeLabel.textContent = isDark ? "Light mode" : "Dark mode";
-    themeIcon.innerHTML = isDark
-      ? '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>'
-      : '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 15.5A8.5 8.5 0 0 1 8.5 3.5 8.5 8.5 0 1 0 20.5 15.5Z"/></svg>';
-  }
+    themeToggle.addEventListener("click", () => {
+      const nextTheme = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = nextTheme;
+      localStorage.setItem("tlmps-admin-theme", nextTheme);
+      const nextIsDark = nextTheme === "dark";
+      themeToggle.setAttribute("aria-pressed", String(nextIsDark));
+      themeLabel.textContent = nextIsDark ? "Light mode" : "Dark mode";
+    });
 
-  updateAdminThemeButton(document.documentElement.dataset.theme === "dark");
-  adminThemeToggle.addEventListener("click", () => {
-    const isDark = document.documentElement.dataset.theme !== "dark";
-    document.documentElement.dataset.theme = isDark ? "dark" : "light";
-    localStorage.setItem("tlmps-admin-theme", isDark ? "dark" : "light");
-    updateAdminThemeButton(isDark);
-  });
+    const navigation = document.querySelector(".main-nav");
+    const links = Array.from(navigation.querySelectorAll(".nav-link"));
+    navigation.addEventListener("pointermove", (event) => {
+      if (event.pointerType !== "mouse") return;
+      const proximity = 108;
+      links.forEach((link) => {
+        const distance = Math.abs(event.clientY - (link.getBoundingClientRect().top + link.offsetHeight / 2));
+        const strength = Math.max(0, 1 - distance / proximity);
+        link.style.setProperty("--magnetic-x", `${Math.round(strength * 10)}px`);
+      });
+    });
+    navigation.addEventListener("pointerleave", () => {
+      links.forEach((link) => link.style.removeProperty("--magnetic-x"));
+    });
+  })();
 </script>

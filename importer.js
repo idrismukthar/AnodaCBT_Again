@@ -1,183 +1,128 @@
-const xlsx = require("xlsx");
 const sqlite3 = require("sqlite3").verbose();
-const path = require("path");
-const fs = require("fs");
+const path = require("node:path");
+const readline = require("node:readline/promises");
+const {
+  STUDENT_CLASSES,
+  normalizeClasses,
+  readStudentWorkbooks,
+  createPreview,
+  formatPreview,
+  createVerifiedBackup,
+  applyImport,
+} = require("./lib/student-importer");
 
 const DB_PATH = process.env.CBT_DB_PATH || path.join(__dirname, "data", "school.db");
-const EXCEL_FILES = [
-  "JSS1.xlsx",
-  "JSS2.xlsx",
-  "JSS3.xlsx",
-  "SSS1.xlsx",
-  "SSS2.xlsx",
-  "SSS3.xlsx",
-];
-const STUDENT_COLUMNS = new Set([
-  "admission_no",
-  "surname",
-  "m_name",
-  "l_name",
-  "class",
-  "url",
-]);
 
-const db = new sqlite3.Database(DB_PATH);
-
-function allDb(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.all(sql, params, (error, rows) => {
-      if (error) return reject(error);
-      resolve(rows);
-    });
-  });
-}
-
-function runDb(sql, params = []) {
-  return new Promise((resolve, reject) => {
-    db.run(sql, params, function (error) {
-      if (error) return reject(error);
-      resolve(this);
-    });
-  });
-}
-
-function readStudentFiles() {
-  const importedStudents = [];
-  for (const fileName of EXCEL_FILES) {
-    const filePath = path.join(__dirname, fileName);
-    if (!fs.existsSync(filePath)) continue;
-
-    const workbook = xlsx.readFile(filePath);
-    const sheet = workbook.Sheets[workbook.SheetNames[0]];
-    if (!sheet) throw new Error(`${fileName} does not contain a worksheet.`);
-    const rows = xlsx.utils.sheet_to_json(sheet);
-    const headers = xlsx.utils.sheet_to_json(sheet, { header: 1 })[0] || [];
-    const subjectHeaders = headers.filter(
-      (header) => !STUDENT_COLUMNS.has(String(header).trim().toLowerCase())
-    );
-
-    rows.forEach((row) => {
-      const clean = (value) => (value ? String(value).trim().toUpperCase() : "");
-      const admissionNo = String(row.admission_no || "").trim();
-      const studentClass = clean(row.class || path.parse(fileName).name);
-      if (!admissionNo) return;
-
-      const offeredSubjects = subjectHeaders
-        .filter((subject) => row[subject] && String(row[subject]).trim() !== "")
-        .map((subject) => String(subject).trim());
-
-      importedStudents.push({
-        admissionNo,
-        studentClass,
-        surname: clean(row.surname),
-        middleName: clean(row.m_name),
-        lastName: clean(row.l_name),
-        photoUrl: String(row.url || "default.jpg").trim(),
-        offeredSubjects,
-        sourceFile: fileName,
-      });
-    });
+function parseArguments(args) {
+  let classes = STUDENT_CLASSES;
+  let allowEmpty = false;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === "--help" || argument === "-h") return { help: true };
+    if (argument === "--allow-empty") {
+      allowEmpty = true;
+      continue;
+    }
+    if (argument === "--classes" || argument.startsWith("--classes=")) {
+      const value = argument === "--classes" ? args[++index] : argument.slice("--classes=".length);
+      if (!value) throw new Error("--classes requires a comma-separated class list.");
+      classes = normalizeClasses(value.split(","));
+      continue;
+    }
+    throw new Error(`Unknown option: ${argument}`);
   }
-  return importedStudents;
+  return { classes, allowEmpty, help: false };
+}
+
+function closeDatabase(db) {
+  return new Promise((resolve, reject) => {
+    db.close((error) => error ? reject(error) : resolve());
+  });
+}
+
+async function requestConfirmation(expected) {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) {
+    console.log("Confirmation requires an interactive terminal. No student records were changed.");
+    return false;
+  }
+  const prompt = readline.createInterface({ input: process.stdin, output: process.stdout });
+  try {
+    const response = await prompt.question(`\nConfirm import by typing "${expected}": `);
+    return response.trim() === expected;
+  } finally {
+    prompt.close();
+  }
+}
+
+function printHelp() {
+  console.log(`Student workbook importer
+
+Usage:
+  node importer.js
+  node importer.js --classes JSS1,SSS1
+  node importer.js --classes JSS2 --allow-empty
+
+By default all six workbooks are required and a full replacement preview is shown.
+Selected-class imports only replace the listed classes. Every import requires
+interactive confirmation and creates a verified database backup first.
+--allow-empty is required if a selected workbook contains no student rows.`);
 }
 
 async function main() {
-  const importedStudents = readStudentFiles();
-  if (!importedStudents.length) {
-    throw new Error("No student records were found in the JSS1–SSS3 workbooks. Existing student records were not changed.");
-  }
-
-  let catalogRows;
+  let options;
   try {
-    catalogRows = await allDb(
-      `SELECT name, level_category FROM subject_catalog`
-    );
+    options = parseArguments(process.argv.slice(2));
   } catch (error) {
-    if (error.message.includes("no such table")) {
-      throw new Error("Start the CBT server once to initialize the subject catalog, then register subjects on the Subjects page before importing students.");
-    }
-    throw error;
+    console.error(`Student import options are invalid: ${error.message}`);
+    process.exitCode = 1;
+    return;
   }
-  const catalog = new Set(
-    catalogRows.map((subject) =>
-      `${subject.level_category}:${subject.name.toLocaleLowerCase()}`
-    )
-  );
-  const unregistered = new Set();
-  importedStudents.forEach((student) => {
-    const level = /^JSS[1-3]$/.test(student.studentClass)
-      ? "JSS"
-      : /^SSS[1-3]$/.test(student.studentClass)
-        ? "SSS"
-        : null;
-    student.offeredSubjects.forEach((subject) => {
-      if (!level || !catalog.has(`${level}:${subject.toLocaleLowerCase()}`)) {
-        unregistered.add(`${student.studentClass}: ${subject}`);
-      }
-    });
-  });
-  if (unregistered.size) {
-    throw new Error(
-      `Register these class subjects on the Subjects page before importing students:\n${[...unregistered].join("\n")}\nExisting student records were not changed.`
-    );
+  if (options.help) {
+    printHelp();
+    return;
   }
-
-  await runDb("BEGIN IMMEDIATE");
+  const workbookData = readStudentWorkbooks(__dirname, options.classes);
+  const db = new sqlite3.Database(DB_PATH);
   try {
-    await runDb("DROP TABLE IF EXISTS students");
-    await runDb(`CREATE TABLE students (
-      admission_no TEXT PRIMARY KEY,
-      class TEXT,
-      surname TEXT,
-      m_name TEXT,
-      l_name TEXT,
-      url TEXT,
-      subjects TEXT
-    )`);
-    for (const student of importedStudents) {
-      await runDb(
-        `INSERT INTO students
-         (admission_no, class, surname, m_name, l_name, url, subjects)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          student.admissionNo,
-          student.studentClass,
-          student.surname,
-          student.middleName,
-          student.lastName,
-          student.photoUrl,
-          JSON.stringify(student.offeredSubjects),
-        ]
+    const preview = await createPreview(db, workbookData, options.allowEmpty);
+    console.log(formatPreview(preview));
+    if (preview.errors.length) {
+      process.exitCode = 1;
+      return;
+    }
+
+    const backupPath = await createVerifiedBackup(db, path.join(__dirname, "backups"));
+    console.log(`\nVerified database backup created: ${path.relative(__dirname, backupPath)}`);
+
+    const confirmation = preview.fullReplacement
+      ? "REPLACE ALL"
+      : `UPDATE ${preview.requestedClasses.join(",")}`;
+    if (!await requestConfirmation(confirmation)) {
+      console.log("Import cancelled. Existing student records were not changed.");
+      process.exitCode = 1;
+      return;
+    }
+
+    const report = await applyImport(db, workbookData, preview);
+    report.backupPath = path.relative(__dirname, backupPath);
+    console.log("\nSTUDENT IMPORT REPORT");
+    console.log("=====================");
+    console.log(`Mode: ${report.mode}`);
+    console.log(`Student records imported: ${report.importedCount}`);
+    console.log(`Student records replaced: ${report.replacedCount}`);
+    Object.entries(report.importedByClass).forEach(([studentClass, count]) => {
+      console.log(
+        `  ${studentClass}: imported ${count}; replaced ${report.replacedByClass[studentClass] || 0}`
       );
-    }
-    await runDb("COMMIT");
-    const importedByFile = new Map();
-    importedStudents.forEach(({ sourceFile }) => {
-      importedByFile.set(sourceFile, (importedByFile.get(sourceFile) || 0) + 1);
     });
-    importedByFile.forEach((count, fileName) => {
-      console.log(`Imported ${count} student records from ${fileName}.`);
-    });
-  } catch (error) {
-    try {
-      await runDb("ROLLBACK");
-    } catch (rollbackError) {
-      console.error("Student import rollback failed:", rollbackError);
-    }
-    throw error;
+    console.log(`Verified backup: ${report.backupPath}`);
+    console.log(`Completed: ${report.completedAt}`);
+  } finally {
+    await closeDatabase(db);
   }
 }
 
-main()
-  .catch((error) => {
-    console.error("Student import failed:", error.message);
-    process.exitCode = 1;
-  })
-  .finally(() => {
-    db.close((error) => {
-      if (error) {
-        console.error("Student import database close failed:", error);
-        process.exitCode = 1;
-      }
-    });
-  });
+main().catch((error) => {
+  console.error(`Student import failed: ${error.message}`);
+  process.exitCode = 1;
+});

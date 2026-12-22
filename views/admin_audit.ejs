@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Audit trail</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+  <style>
+    .audit-tools, .incident-fields { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+    .audit-table-wrap { overflow-x: auto; margin-top: 18px; }
+    .audit-table { width: 100%; border-collapse: collapse; min-width: 900px; }
+    .audit-table th, .audit-table td { padding: 11px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border, #ddd); }
+    .audit-table th { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+    .audit-detail { max-width: 360px; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .audit-actions { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 16px; }
+    .incident-form { margin-top: 24px; }
+    .incident-form textarea { min-height: 100px; }
+    .timezone-note { margin: 6px 0 18px; }
+  </style>
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "audit", subtitle: "Audit trail" }) %>
+  <main class="page-shell">
+    <section class="card">
+      <h1 class="section-title">Examination audit trail</h1>
+      <p class="helper timezone-note">Audit timestamps are stored in UTC and displayed in Nigeria time (Africa/Lagos, WAT). Connection interruptions are estimated from missed 60-second heartbeats and recorded when the student reconnects.</p>
+      <div class="audit-tools">
+        <label class="field-label">Event
+          <select id="auditEventType" class="field-input">
+            <option value="">All events</option>
+            <option value="student_login">Student login</option>
+            <option value="student_reauthenticated">Student reauthenticated</option>
+            <option value="paper_assigned">Paper assigned</option>
+            <option value="attempt_started">Attempt started</option>
+            <option value="attempt_resumed">Attempt resumed</option>
+            <option value="answer_save">Answers saved</option>
+            <option value="connection_interrupted">Connection interrupted</option>
+            <option value="connection_reconnected">Reconnected</option>
+            <option value="exam_expired">Exam expired</option>
+            <option value="manual_submission">Manual submission</option>
+            <option value="automatic_submission">Automatic submission</option>
+            <option value="admin_attempt_reset">Administrator reset</option>
+            <option value="admin_incident_report">Incident report</option>
+            <option value="server_restart_recovery">Recovered after server restart</option>
+          </select>
+        </label>
+        <label class="field-label">Search student, paper, actor or details
+          <input id="auditSearch" class="field-input" type="search" maxlength="100" placeholder="Admission number, name, subject…">
+        </label>
+      </div>
+      <p id="auditMessage" class="toast" role="status" aria-live="polite"></p>
+      <div class="audit-table-wrap">
+        <table class="audit-table">
+          <thead>
+            <tr><th>Time (Nigeria)</th><th>Event</th><th>Student</th><th>Paper</th><th>Details</th><th>Recorded by</th></tr>
+          </thead>
+          <tbody id="auditRows"><tr><td colspan="6">Loading audit events…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="audit-actions">
+        <span id="auditPageInfo" class="helper"></span>
+        <button id="loadMoreAudit" class="button button-secondary" type="button" hidden>Load older events</button>
+      </div>
+    </section>
+
+    <section class="card incident-form">
+      <h2 class="section-title">Record an examination incident</h2>
+      <p class="helper">Use this to document a power outage, server restart, reported submission issue, or other incident. Reports are timestamped and cannot be edited from this page.</p>
+      <form id="incidentForm">
+        <div class="incident-fields">
+          <label class="field-label">Admission number (optional)
+            <input id="incidentAdmission" class="field-input" maxlength="80">
+          </label>
+          <label class="field-label">Class (optional)
+            <input id="incidentClass" class="field-input" maxlength="20">
+          </label>
+          <label class="field-label">Subject (optional)
+            <input id="incidentSubject" class="field-input" maxlength="100">
+          </label>
+          <label class="field-label">Paper ID (optional)
+            <input id="incidentPaper" class="field-input" maxlength="100">
+          </label>
+        </div>
+        <label class="field-label" for="incidentDetails">Incident details</label>
+        <textarea id="incidentDetails" class="field-input" minlength="10" maxlength="1000" required></textarea>
+        <button class="button button-primary" type="submit">Save incident report</button>
+      </form>
+    </section>
+  </main>
+  <script>
+    const auditRows = document.getElementById("auditRows");
+    const auditMessage = document.getElementById("auditMessage");
+    const pageInfo = document.getElementById("auditPageInfo");
+    const loadMore = document.getElementById("loadMoreAudit");
+    const eventFilter = document.getElementById("auditEventType");
+    const searchInput = document.getElementById("auditSearch");
+    let page = 1;
+    let total = 0;
+    let loading = false;
+    function appendCell(row, value, className) {
+      const cell = document.createElement("td");
+      cell.textContent = value || "—";
+      if (className) cell.className = className;
+      row.appendChild(cell);
+    }
+
+    function eventLabel(eventType) {
+      return eventType.replace(/_/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+    }
+
+    function appendEvent(event) {
+      const row = document.createElement("tr");
+      appendCell(row, event.displayTime || event.createdAt);
+      appendCell(row, eventLabel(event.eventType));
+      appendCell(row, [event.surname, event.admissionNo, event.className].filter(Boolean).join(" · "));
+      appendCell(row, [event.subject, event.paperId].filter(Boolean).join(" · "));
+      appendCell(row, event.details, "audit-detail");
+      appendCell(row, event.actorName ? `${event.actorName}${event.actorRole ? ` (${event.actorRole})` : ""}` : "System");
+      auditRows.appendChild(row);
+    }
+
+    async function loadEvents(reset = false) {
+      if (loading) return;
+      loading = true;
+      if (reset) {
+        page = 1;
+        auditRows.replaceChildren();
+        auditRows.innerHTML = '<tr><td colspan="6">Loading audit events…</td></tr>';
+      }
+      auditMessage.textContent = "";
+      try {
+        const query = new URLSearchParams({
+          page: String(page),
+          limit: "50",
+          eventType: eventFilter.value,
+          search: searchInput.value.trim()
+        });
+        const response = await fetch(`/admin/api/audit-events?${query}`);
+        const data = await response.json();
+        if (!response.ok || !data.success) throw new Error(data.message || "Audit events could not be loaded.");
+        if (reset) auditRows.replaceChildren();
+        data.events.forEach(appendEvent);
+        total = data.total;
+        const shown = Math.min(page * data.limit, total);
+        pageInfo.textContent = `${shown} of ${total} event${total === 1 ? "" : "s"}`;
+        loadMore.hidden = shown >= total;
+        if (reset && data.events.length === 0) {
+          auditRows.innerHTML = '<tr><td colspan="6">No audit events match this filter.</td></tr>';
+        }
+      } catch (error) {
+        auditMessage.className = "toast error";
+        auditMessage.textContent = error.message || "Audit events could not be loaded.";
+        loadMore.hidden = true;
+      } finally {
+        loading = false;
+      }
+    }
+
+    eventFilter.addEventListener("change", () => loadEvents(true));
+    let searchTimer;
+    searchInput.addEventListener("input", () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => loadEvents(true), 250);
+    });
+    loadMore.addEventListener("click", () => {
+      page++;
+      loadEvents();
+    });
+    document.getElementById("incidentForm").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const submit = event.currentTarget.querySelector("button[type=submit]");
+      submit.disabled = true;
+      try {
+        const response = await fetch("/admin/api/audit-incidents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            admissionNo: document.getElementById("incidentAdmission").value,
+            className: document.getElementById("incidentClass").value,
+            subject: document.getElementById("incidentSubject").value,
+            paperId: document.getElementById("incidentPaper").value,
+            details: document.getElementById("incidentDetails").value
+          })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || "The report could not be saved.");
+        auditMessage.className = "toast success";
+        auditMessage.textContent = result.message;
+        event.currentTarget.reset();
+        await loadEvents(true);
+      } catch (error) {
+        auditMessage.className = "toast error";
+        auditMessage.textContent = error.message || "The report could not be saved.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    loadEvents(true);
+  </script>
+</body>
+</html>

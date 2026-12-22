@@ -19,6 +19,33 @@
   let exportingPaperId = null;
   let editorQuestionSerial = 0;
   let pendingImageUploads = 0;
+  const FILTER_STORAGE_KEY = "tlmps-question-bank-filters-v1";
+
+  function readSavedFilters() {
+    try {
+      const filters = JSON.parse(localStorage.getItem(FILTER_STORAGE_KEY) || "{}");
+      return filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
+    } catch {
+      return {};
+    }
+  }
+
+  function saveFilters() {
+    try {
+      localStorage.setItem(FILTER_STORAGE_KEY, JSON.stringify({
+        session: sessionSelect.value,
+        term: termSelect.value,
+        className: classSelect.value,
+      }));
+    } catch (error) {
+      console.warn("Question bank filters could not be saved:", error);
+    }
+  }
+
+  function sortTerms(terms) {
+    const order = ["First_term", "Second_term", "Third_term"];
+    return [...terms].sort((left, right) => order.indexOf(left) - order.indexOf(right));
+  }
 
   function setMessage(element, text, isError = false) {
     element.textContent = text;
@@ -51,7 +78,7 @@
   function updateFilters(changed) {
     if (changed === "session") {
       const matching = papers.filter((paper) => paper.academicSession === sessionSelect.value);
-      fillSelect(termSelect, [...new Set(matching.map((paper) => paper.term))].sort(),
+      fillSelect(termSelect, sortTerms(new Set(matching.map((paper) => paper.term))),
         sessionSelect.value ? "Choose a term" : "Choose a session first");
       fillSelect(classSelect, [], "Choose a term first");
       fillSelect(subjectSelect, [], "Choose a class first");
@@ -59,7 +86,8 @@
       const matching = papers.filter((paper) =>
         paper.academicSession === sessionSelect.value && paper.term === termSelect.value
       );
-      fillSelect(classSelect, [...new Set(matching.map((paper) => paper.className))].sort(),
+      fillSelect(classSelect, [...new Set(matching.map((paper) => paper.className))]
+        .sort((left, right) => left.localeCompare(right, undefined, { numeric: true })),
         termSelect.value ? "Choose a class" : "Choose a term first");
       fillSelect(subjectSelect, [], "Choose a class first");
     } else if (changed === "class") {
@@ -72,6 +100,7 @@
         .sort((left, right) => left.localeCompare(right)),
       classSelect.value ? "Choose a subject" : "Choose a class first");
     }
+    saveFilters();
     renderPapers();
   }
 
@@ -134,10 +163,11 @@
   }
 
   async function loadPapers() {
+    const savedFilters = readSavedFilters();
     const previousFilters = {
-      session: sessionSelect.value,
-      term: termSelect.value,
-      className: classSelect.value,
+      session: sessionSelect.value || savedFilters.session,
+      term: termSelect.value || savedFilters.term,
+      className: classSelect.value || savedFilters.className,
       subject: subjectSelect.value,
     };
     setMessage(bankMessage, "");
@@ -148,7 +178,7 @@
         .sort().reverse(), papers.length ? "Choose a session" : "No exams available", previousFilters.session);
       if (sessionSelect.value) {
         const sessionPapers = papers.filter((paper) => paper.academicSession === sessionSelect.value);
-        fillSelect(termSelect, [...new Set(sessionPapers.map((paper) => paper.term))].sort(),
+        fillSelect(termSelect, sortTerms(new Set(sessionPapers.map((paper) => paper.term))),
           "Choose a term", previousFilters.term);
       } else {
         fillSelect(termSelect, [], "Choose a session first");
@@ -157,7 +187,8 @@
         const termPapers = papers.filter((paper) =>
           paper.academicSession === sessionSelect.value && paper.term === termSelect.value
         );
-        fillSelect(classSelect, [...new Set(termPapers.map((paper) => paper.className))].sort(),
+        fillSelect(classSelect, [...new Set(termPapers.map((paper) => paper.className))]
+          .sort((left, right) => left.localeCompare(right, undefined, { numeric: true })),
           "Choose a class", previousFilters.className);
       } else {
         fillSelect(classSelect, [], "Choose a term first");
@@ -174,6 +205,7 @@
       } else {
         fillSelect(subjectSelect, [], "Choose a class first");
       }
+      saveFilters();
       renderPapers();
       if (!papers.length) setMessage(bankMessage, "No saved exams are available yet.");
     } catch (error) {

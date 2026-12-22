@@ -235,6 +235,35 @@
   </section>
 </main>
 
+<script>
+  window.MathJax = {
+    loader: {
+      paths: { ui: "/mathjax/ui" },
+      load: ["[ui]/safe"]
+    },
+    tex: {
+      inlineMath: [["$", "$"], ["\\(", "\\)"]],
+      displayMath: [["$$", "$$"], ["\\[", "\\]"]],
+      processEscapes: true
+    },
+    startup: { typeset: false },
+    options: {
+      enableMenu: false,
+      safeOptions: {
+        allow: { URLs: "safe", classes: "none", cssIDs: "none", styles: "none" },
+        safeProtocols: {
+          http: true,
+          https: true,
+          file: false,
+          javascript: false,
+          data: false
+        }
+      }
+    }
+  };
+</script>
+<script src="/mathjax/tex-mml-chtml.js"></script>
+<script src="/scripts/math-rendering.js"></script>
 <script src="/scripts/subject-dropdowns.js"></script>
 <script src="/scripts/new-setter.js"></script>
 </body>

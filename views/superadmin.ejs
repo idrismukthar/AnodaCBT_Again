@@ -101,10 +101,17 @@
             </div>
             <label class="switch" title="Toggle <%= subjectDisplay %> for <%= className %>">
               <input class="exam-toggle" type="checkbox" <%= isActive ? "checked" : "" %>
+                <%= paper.lifecycle_status === "submitted_for_review" || paper.lifecycle_status === "archived" ? "disabled" : "" %>
                 data-subject="<%= subjectDisplay %>" data-class="<%= className %>" data-paper-id="<%= paper.paper_id %>"
                 aria-label="Activate <%= subjectDisplay %> for <%= className %>">
               <span class="switch-track"></span>
             </label>
+            <% if (paper.lifecycle_status === "submitted_for_review") { %>
+              <button class="button button-primary button-small approve-paper"
+                type="button" data-paper-id="<%= paper.paper_id %>">Approve</button>
+            <% } else { %>
+              <span class="pill lifecycle-pill"><%= (paper.lifecycle_status || "approved").replace(/_/g, " ") %></span>
+            <% } %>
           </article>
         <% }) %>
       </div>
@@ -192,16 +199,23 @@
               action: toggle.checked ? "activate" : "deactivate"
             })
           });
-          if (!response.ok) throw new Error("The server did not update this examination. Refresh the page and try again.");
+          const result = await response.json();
+          if (!response.ok || !result.success) {
+            throw new Error(result.message || "The server did not update this examination. Refresh the page and try again.");
+          }
           if (toggle.checked) {
             document.querySelectorAll(".exam-toggle").forEach((otherToggle) => {
               if (otherToggle !== toggle &&
                   otherToggle.dataset.subject.toLowerCase() === toggle.dataset.subject.toLowerCase() &&
                   otherToggle.dataset.class.toLowerCase() === toggle.dataset.class.toLowerCase()) {
                 otherToggle.checked = false;
+                const previousStatus = otherToggle.closest(".exam-item").querySelector(".lifecycle-pill");
+                if (previousStatus) previousStatus.textContent = "approved";
               }
             });
           }
+          const currentStatus = toggle.closest(".exam-item").querySelector(".lifecycle-pill");
+          if (currentStatus) currentStatus.textContent = toggle.checked ? "active" : "approved";
           examMessage.className = "toast success";
           examMessage.textContent = "Examination status updated.";
         } catch (error) {
@@ -210,6 +224,38 @@
           examMessage.textContent = error.message || "Network error. Check the connection and try again.";
         } finally {
           toggle.disabled = false;
+        }
+      });
+    });
+
+    document.querySelectorAll(".approve-paper").forEach((button) => {
+      button.addEventListener("click", async () => {
+        button.disabled = true;
+        examMessage.className = "toast";
+        examMessage.textContent = "Approving examination…";
+        try {
+          const response = await fetch(`/admin/api/papers/${encodeURIComponent(button.dataset.paperId)}/approve`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({})
+          });
+          const result = await response.json();
+          if (!response.ok || !result.success) {
+            throw new Error(result.message || "The paper could not be approved.");
+          }
+          const row = button.closest(".exam-item");
+          const toggle = row.querySelector(".exam-toggle");
+          toggle.disabled = false;
+          const status = document.createElement("span");
+          status.className = "pill lifecycle-pill";
+          status.textContent = "approved";
+          button.replaceWith(status);
+          examMessage.className = "toast success";
+          examMessage.textContent = "Paper approved. It can now be activated.";
+        } catch (error) {
+          examMessage.className = "toast error";
+          examMessage.textContent = error.message || "The paper could not be approved.";
+          button.disabled = false;
         }
       });
     });

@@ -74,6 +74,12 @@
             <button type="button" class="button button-primary" onclick="createQuestionBank()">Create Bank</button>
             <label for="bankExamCount">Questions per student</label>
             <input id="bankExamCount" type="number" min="1" max="500" value="20">
+            <label for="bankTopicQuotas">Topic quotas (optional JSON)</label>
+            <textarea id="bankTopicQuotas" rows="2" placeholder='{"Algebra": 5}'></textarea>
+            <small>Exact question counts by topic. Unlisted topics can fill remaining slots.</small>
+            <label for="bankDifficultyRules">Difficulty counts (optional JSON)</label>
+            <textarea id="bankDifficultyRules" rows="2" placeholder='{"Easy": 5, "Medium": 10, "Difficult": 5}'></textarea>
+            <small>Exact question counts by difficulty. Unlisted difficulties can fill remaining slots.</small>
             <label><input id="bankShuffleQuestions" type="checkbox"> Shuffle question order</label>
             <label><input id="bankShuffleOptions" type="checkbox"> Shuffle answer options</label>
             <button type="button" class="button button-primary" onclick="createBankExam()">Create Bank Exam</button>
@@ -571,6 +577,15 @@
             setBankMessage("Open a question bank before creating a bank exam.", false);
             return;
         }
+        let topicQuotas;
+        let difficultyRules;
+        try {
+            topicQuotas = JSON.parse(document.getElementById("bankTopicQuotas").value || "{}");
+            difficultyRules = JSON.parse(document.getElementById("bankDifficultyRules").value || "{}");
+        } catch (_) {
+            setBankMessage("Topic quotas and difficulty counts must contain valid JSON objects.", false);
+            return;
+        }
         const payload = {
             bankId: Number(bankId),
             academicSession: document.getElementById("examAcademicSession").value,
@@ -579,6 +594,8 @@
             subject: document.getElementById("subjectName").value,
             duration: Number(document.getElementById("duration").value),
             questionCount: Number(document.getElementById("bankExamCount").value),
+            topicQuotas,
+            difficultyRules,
             shuffleQuestions: document.getElementById("bankShuffleQuestions").checked,
             shuffleOptions: document.getElementById("bankShuffleOptions").checked,
         };
@@ -1071,6 +1088,9 @@
             });
             preview.appendChild(card);
         });
+        window.typesetMathSafely(preview).catch(error => {
+            console.error("Question preview math typesetting failed:", error);
+        });
     }
 
     window.addEventListener("beforeunload", (event) => {
@@ -1394,5 +1414,34 @@
 <% if (user.role === "superadmin") { %>
     <script src="/vendor/xlsx/xlsx.full.min.js"></script>
 <% } %>
+<script>
+    window.MathJax = {
+        loader: {
+            paths: { ui: "/mathjax/ui" },
+            load: ["[ui]/safe"]
+        },
+        tex: {
+            inlineMath: [["$", "$"], ["\\(", "\\)"]],
+            displayMath: [["$$", "$$"], ["\\[", "\\]"]],
+            processEscapes: true
+        },
+        startup: { typeset: false },
+        options: {
+            enableMenu: false,
+            safeOptions: {
+                allow: { URLs: "safe", classes: "none", cssIDs: "none", styles: "none" },
+                safeProtocols: {
+                    http: true,
+                    https: true,
+                    file: false,
+                    javascript: false,
+                    data: false
+                }
+            }
+        }
+    };
+</script>
+<script src="/mathjax/tex-mml-chtml.js"></script>
+<script src="/scripts/math-rendering.js"></script>
 </body>
 </html>

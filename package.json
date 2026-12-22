@@ -1,24 +1,25 @@
 {
-  "name": "new-cbt-platform",
+  "name": "ttl-cbt",
   "version": "1.0.0",
-  "main": "importer.js",
+  "main": "server.js",
   "scripts": {
     "test": "node --test test/*.test.js",
     "start": "node server.js",
     "backup": "node scripts/backup-database.js",
+    "restore-backup-env": "node scripts/restore-backup-env.js",
     "lan-load-test": "node scripts/lan-load-test.js"
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/idrismukthar/new-cbt-platform.git"
+    "url": "git+https://github.com/idrismukthar/AnodaCBT_Again.git"
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "bugs": {
-    "url": "https://github.com/idrismukthar/new-cbt-platform/issues"
+    "url": "https://github.com/idrismukthar/AnodaCBT_Again/issues"
   },
-  "homepage": "https://github.com/idrismukthar/new-cbt-platform#readme",
+  "homepage": "https://github.com/idrismukthar/AnodaCBT_Again#readme",
   "description": "",
   "dependencies": {
     "bcrypt": "^6.0.0",
@@ -30,6 +31,7 @@
     "express-session": "^1.18.2",
     "jszip": "^3.10.1",
     "mathjax-full": "^3.2.1",
+    "mathjs": "^15.3.0",
     "multer": "^2.0.2",
     "sqlite3": "^5.1.7",
     "xlsx": "^0.18.5"

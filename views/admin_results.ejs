@@ -5,33 +5,125 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>TLMPS | Results Manager</title>
     <link rel="stylesheet" href="/styles/tlmps-admin.css">
+    <script src="/vendor/jszip/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.25/jspdf.plugin.autotable.min.js"></script>
     <style>
-        .score-badge { display: inline-flex; padding: 5px 9px; border-radius: 8px; color: #15803d; background: #ecfdf5; font-weight: 700; }
-        .not-taken { color: var(--muted); font-style: italic; font-size: 12px; }
-        #statusMsg { font-weight: 700; }
-        #contextBanner { padding: 14px; margin-bottom: 16px; border: 1px solid #d7c4ef; border-radius: 10px; color: var(--purple); background: #f7f2fc; font-weight: 700; text-align: center; }
-        #resultsTable th { color: var(--purple); background: #f1f5f9; }
+        .results-page { width: min(1240px, calc(100% - 40px)); padding-top: 22px; }
+        .results-heading { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; margin-bottom: 18px; }
+        .results-heading h1 { margin: 3px 0 0; color: var(--slate); font-size: clamp(22px, 2.4vw, 29px); letter-spacing: -.7px; }
+        .results-heading p { margin: 5px 0 0; color: var(--muted); font-size: 12px; }
+        .results-eyebrow { margin: 0; color: var(--purple-mid); font-size: 10px; font-weight: 800; letter-spacing: 1.15px; text-transform: uppercase; }
+        .report-actions { display: flex; align-items: center; gap: 8px; }
+        .report-icon-button { display: inline-grid; width: 42px; height: 42px; place-items: center; border: 1px solid var(--border); border-radius: 13px; color: var(--purple-mid); background: var(--white); box-shadow: var(--shadow); cursor: pointer; transition: transform .18s ease, box-shadow .18s ease, color .18s ease, background .18s ease; }
+        .report-icon-button:hover { transform: translateY(-2px); color: #fff; background: var(--purple); box-shadow: 0 8px 18px rgba(59,28,86,.18); }
+        .report-icon-button.pdf:hover { background: #b42318; }
+        .report-icon-button svg, .search-icon svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+        .report-icon-button:focus-visible, .results-search:focus-visible { outline: 3px solid var(--purple-mid); outline-offset: 2px; }
+        .results-card { padding: 0; overflow: hidden; }
+        .results-filter { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; padding: 16px 18px; margin: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: color-mix(in srgb, var(--lilac) 54%, var(--white)); }
+        .results-filter label { display: block; margin: 0 0 5px 2px; color: var(--muted); font-size: 9px; font-weight: 800; letter-spacing: .75px; text-transform: uppercase; }
+        .results-filter select { width: 100%; min-width: 0; min-height: 40px; padding: 8px 30px 8px 10px; border: 1px solid var(--border); border-radius: 10px; color: var(--slate); background-color: var(--white); font: inherit; font-size: 12px; }
+        .results-filter select:focus-visible { outline: 2px solid var(--purple-mid); outline-offset: 1px; }
+        .results-filter select:disabled { opacity: .65; }
+        .results-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 14px 18px 10px; }
+        .results-context { min-width: 0; }
+        #contextBanner { display: none; color: var(--slate); font-size: 14px; font-weight: 800; }
+        .results-count { margin-top: 3px; color: var(--muted); font-size: 11px; }
+        #statusMsg { display: block; min-height: 0; padding: 0 18px; color: var(--muted); font-size: 11px; font-weight: 700; }
+        #statusMsg:empty { display: none; }
+        .results-search-wrap { position: relative; width: min(240px, 45%); flex: 0 1 240px; }
+        .search-icon { position: absolute; top: 50%; left: 10px; display: grid; color: var(--muted); transform: translateY(-50%); pointer-events: none; }
+        .search-icon svg { width: 16px; height: 16px; }
+        .results-search { width: 100%; min-height: 36px; padding: 7px 10px 7px 33px; border: 1px solid var(--border); border-radius: 11px; color: var(--slate); background: var(--white); font: inherit; font-size: 11px; }
+        .scroll-table { margin: 0 18px 16px; border-radius: 12px; }
+        #resultsTable { min-width: 680px; }
+        #resultsTable th { color: var(--muted); background: var(--lilac); font-size: 9px; }
         #resultsTable td { color: var(--slate-mid); }
+        #resultsTable tbody tr:nth-child(even) { background: color-mix(in srgb, var(--lilac) 30%, var(--white)); }
+        #resultsTable tbody tr:hover { background: var(--purple-light); }
+        .score-badge { display: inline-flex; min-width: 40px; justify-content: center; padding: 5px 9px; border-radius: 8px; color: #15803d; background: var(--mint); font-weight: 800; }
+        .not-taken { color: var(--muted); font-size: 11px; }
+        .answer-audit-button, .verify-scorecard-button { min-height: 32px; border: 1px solid var(--purple-light); border-radius: 9px; padding: 6px 9px; color: var(--purple-mid); background: var(--white); cursor: pointer; font-size: 10px; font-weight: 800; white-space: nowrap; }
+        .answer-audit-button:hover, .verify-scorecard-button:hover { border-color: var(--purple-mid); background: var(--lilac); }
+        .answer-audit-button:disabled { opacity: .55; cursor: not-allowed; }
+        .results-utility { padding: 0 18px 16px; }
+        .scorecard-verifier { border: 1px solid var(--border); border-radius: 12px; background: var(--white); }
+        .scorecard-verifier summary { padding: 11px 13px; color: var(--slate-mid); cursor: pointer; font-size: 11px; font-weight: 800; }
+        .scorecard-verifier-content { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; padding: 0 13px 13px; }
+        .scorecard-verifier-content p { flex-basis: 100%; margin: 0; color: var(--muted); font-size: 10px; }
+        #verifyScorecardStatus { font-size: 11px; font-weight: 800; }
+        #verifyScorecardStatus.error { color: var(--danger); }
+        #verifyScorecardStatus.success { color: var(--lime-dark); }
+        .verification-changes { display: none; flex-basis: 100%; }
+        .verification-changes.visible { display: block; }
+        .verification-changes h3 { margin: 4px 0 8px; color: var(--slate); font-size: 12px; }
+        .verification-changes .table-wrap { margin: 0; }
+        .verification-changes table { min-width: 520px; }
+        .verification-changes th, .verification-changes td { padding: 8px 10px; font-size: 10px; }
+        .verification-changes td { max-width: 320px; overflow-wrap: anywhere; }
+        .analytics-note { margin: 6px 0 0; color: var(--muted); font-size: 9px; }
+        .folder-intro-dialog { width: min(460px, calc(100% - 28px)); border: 1px solid var(--border); border-radius: 18px; padding: 24px; color: var(--slate); background: var(--white); box-shadow: 0 24px 70px rgba(30,20,42,.28); }
+        .folder-intro-dialog::backdrop { background: rgba(26,18,37,.58); backdrop-filter: blur(4px); }
+        .folder-intro-dialog h2 { margin: 5px 0 8px; color: var(--slate); font-size: 19px; }
+        .folder-intro-dialog p { color: var(--muted); font-size: 12px; line-height: 1.65; }
+        .folder-intro-icon { display: grid; width: 44px; height: 44px; place-items: center; margin-bottom: 14px; border-radius: 14px; color: var(--purple-mid); background: var(--lilac); }
+        .folder-intro-icon svg { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+        .folder-intro-dialog .form-actions { margin-top: 18px; }
+        @media (max-width: 760px) {
+            .results-page { width: calc(100% - 24px); }
+            .results-filter { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 520px) {
+            .results-page { width: calc(100% - 16px); padding-top: 14px; }
+            .results-heading { align-items: center; }
+            .results-heading p { max-width: 260px; font-size: 10px; }
+            .report-actions { gap: 5px; }
+            .report-icon-button { width: 38px; height: 38px; }
+            .results-filter { grid-template-columns: 1fr 1fr; gap: 8px; padding: 12px; }
+            .results-filter select { font-size: 11px; }
+            .results-toolbar { align-items: flex-start; flex-direction: column; padding: 12px; }
+            .results-search-wrap { width: 100%; flex-basis: auto; }
+            #statusMsg { padding: 0 12px; }
+            .scroll-table { margin: 0 12px 12px; }
+            .results-utility { padding: 0 12px 12px; }
+        }
     </style>
 </head>
 <body>
 
 <%- include("partials/admin_header", { user, current: "results", subtitle: "Results Manager" }) %>
-<main class="page-shell">
-<section class="hero">
-    <div class="hero-content">
+<main class="page-shell results-page">
+<section class="results-heading">
+    <div>
+        <p class="results-eyebrow">Academic reports</p>
         <h1>Results Manager</h1>
-        <p>Review, search, and export examination results for the selected term, class, and subject.</p>
+        <p>Review student performance and export class reports.</p>
+    </div>
+    <div class="report-actions" aria-label="Download class report">
+        <button id="exportExcelButton" class="report-icon-button" type="button" aria-label="Download Excel report" title="Download Excel report">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10z"/><path d="M13 3v7h7M8 13l4 5m0-5-4 5"/></svg>
+        </button>
+        <button id="exportPdfButton" class="report-icon-button pdf" type="button" aria-label="Download PDF report" title="Download PDF report">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10z"/><path d="M13 3v7h7M8 16h2a1.5 1.5 0 0 0 0-3H8v5m6-5v5h1.2a2.5 2.5 0 0 0 0-5z"/></svg>
+        </button>
+        <button id="resetFiltersButton" class="report-icon-button reset" type="button" aria-label="Clear selected filters" title="Clear selected filters">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+        </button>
     </div>
 </section>
-<section class="card content-card">
-    <h2 class="section-title">Broad Sheet &amp; Results</h2>
-
+<section class="card results-card" aria-label="Class results">
     <div class="results-filter">
         <div>
-            <label>TERM</label>
+            <label for="sessionFilter">Session</label>
+            <select id="sessionFilter">
+                <% academicSessions.forEach((session) => { %>
+                    <option value="<%= session %>" <%= session === currentAcademicSession ? "selected" : "" %>><%= session %></option>
+                <% }) %>
+            </select>
+        </div>
+        <div>
+            <label for="termFilter">Term</label>
             <select id="termFilter">
                 <option value="First_term">First Term</option>
                 <option value="Second_term">Second Term</option>
@@ -40,7 +132,7 @@
         </div>
 
         <div>
-            <label>CLASS</label>
+            <label for="classFilter">Class</label>
             <select id="classFilter">
                 <option value="JSS1">JSS 1</option><option value="JSS2">JSS 2</option><option value="JSS3">JSS 3</option>
                 <option value="SSS1">SSS 1</option><option value="SSS2">SSS 2</option><option value="SSS3">SSS 3</option>
@@ -48,26 +140,24 @@
         </div>
 
         <div>
-            <label>SUBJECT (Select to Load)</label>
-            <select id="subjectFilter" data-subject-class="classFilter" data-placeholder="-- Select Subject --" onchange="fetchResults()" disabled>
+            <label for="subjectFilter">Subject</label>
+            <select id="subjectFilter" data-subject-class="classFilter" data-placeholder="Select a subject" disabled>
                 <option value="">Choose a class first</option>
             </select>
         </div>
-
-        <!-- VIEW BUTTON REMOVED (Auto-load enabled) -->
-        <button onclick="exportToExcel()" class="btn-export">Save to Folder</button>
-        <button onclick="exportToPDF()" class="btn-pdf">PDF Archive</button>
-        <button onclick="resetFilters()" class="btn-reset">Reset</button>
     </div>
-
-    <!-- NEW: DYNAMIC CONTEXT BANNER -->
-    <div id="contextBanner" style="display:none"></div>
-
-    <span id="statusMsg"></span>
-
-    <div class="search-container">
-        <input class="results-search" type="search" id="searchInput" placeholder="Search by name or admission number..." oninput="filterTable()">
+    <div class="results-toolbar">
+        <div class="results-context">
+            <div id="contextBanner"></div>
+            <div id="resultsCount" class="results-count">Choose a class and subject to view results.</div>
+        </div>
+        <label class="results-search-wrap">
+            <span class="sr-only">Search by student name or admission number</span>
+            <span class="search-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="10.8" cy="10.8" r="6.8"/><path d="m16 16 4.5 4.5"/></svg></span>
+            <input class="results-search" type="search" id="searchInput" placeholder="Search students…" autocomplete="off">
+        </label>
     </div>
+    <span id="statusMsg" role="status" aria-live="polite"></span>
 
     <div id="resultsTableContainer" class="scroll-table">
         <table id="resultsTable">
@@ -77,183 +167,605 @@
                     <th>Surname</th>
                     <th>Class</th>
                     <th>Raw Score</th>
-                    <th>Weighted (30)</th>
+                    <th>Exam Score</th>
+                    <th>Answer Audit</th>
                 </tr>
             </thead>
             <tbody id="resultsBody">
-                <tr><td colspan="5" style="text-align:center; color:#7f8c8d;">Select criteria and click View Results</td></tr>
+                <tr><td colspan="6" class="empty-state">Choose a subject to load results.</td></tr>
             </tbody>
         </table>
     </div>
-    </section>
+    <div class="results-utility">
+        <details class="scorecard-verifier">
+            <summary>Verify a signed answer report</summary>
+            <div class="scorecard-verifier-content">
+                <input id="scorecardFile" type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">
+                <button id="verifyScorecardButton" class="verify-scorecard-button" type="button">Verify file</button>
+                <span id="verifyScorecardStatus" role="status" aria-live="polite"></span>
+                <p>Checks whether exported question answers and score details match the report signature.</p>
+                <div id="verificationChanges" class="verification-changes" aria-live="polite"></div>
+                <p class="analytics-note">Downloaded answer reports include an Analytics sheet with accuracy, completion, correct/incorrect totals, and marks.</p>
+            </div>
+        </details>
+    </div>
+</section>
 </main>
+
+<dialog id="reportFolderDialog" class="folder-intro-dialog">
+    <div class="folder-intro-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M3 10h18"/></svg>
+    </div>
+    <p class="results-eyebrow">One-time setup</p>
+    <h2>Choose a reports folder</h2>
+    <p>Choose a parent folder (for example, your Desktop). The app will create <strong>TLMPS REPORT CARD</strong> and sort downloads into session, term, and class folders. Your choice is remembered in this browser.</p>
+    <p id="folderFallbackNote" hidden>This browser cannot write directly to a folder, so reports will download as a ZIP with the same folder structure.</p>
+    <div class="form-actions">
+        <button id="cancelFolderSetup" class="button button-quiet" type="button">Not now</button>
+        <button id="confirmFolderSetup" class="button button-primary" type="button">Continue</button>
+    </div>
+</dialog>
 
 <script src="/scripts/subject-dropdowns.js"></script>
 <script>
+const reportSession = document.getElementById("sessionFilter");
+const termFilter = document.getElementById("termFilter");
+const classFilter = document.getElementById("classFilter");
+const subjectFilter = document.getElementById("subjectFilter");
+const resultsBody = document.getElementById("resultsBody");
+const statusMessage = document.getElementById("statusMsg");
+const resultsCount = document.getElementById("resultsCount");
+const reportFolderDialog = document.getElementById("reportFolderDialog");
+const REPORT_FILTERS_STORAGE_KEY = "tlmps-admin-results-filters-v1";
+const REPORT_FOLDER_PROMPT_KEY = "tlmps-report-folder-intro-v1";
 let currentData = [];
-// TRACK WHAT IS ACTUALLY ON SCREEN
-let loadedContext = { term: "", class: "", subject: "" };
+let loadedContext = null;
+let latestResultsRequest = 0;
+let savedReportParent = null;
+let pendingReportExport = null;
 
-document.getElementById('subjectFilter').addEventListener('subjectoptionsloaded', () => {
-    if (document.getElementById('subjectFilter').value) fetchResults();
-});
+function readSavedReportFilters() {
+    try {
+        const filters = JSON.parse(localStorage.getItem(REPORT_FILTERS_STORAGE_KEY) || "{}");
+        return filters && typeof filters === "object" && !Array.isArray(filters) ? filters : {};
+    } catch {
+        return {};
+    }
+}
 
-document.getElementById('classFilter').addEventListener('change', () => {
+function saveReportFilters() {
+    try {
+        localStorage.setItem(REPORT_FILTERS_STORAGE_KEY, JSON.stringify(selectedFilters()));
+    } catch (error) {
+        console.warn("Selected results filters could not be saved:", error);
+    }
+}
+
+const savedReportFilters = readSavedReportFilters();
+if ([...reportSession.options].some((option) => option.value === savedReportFilters.academicSession)) {
+    reportSession.value = savedReportFilters.academicSession;
+}
+if ([...termFilter.options].some((option) => option.value === savedReportFilters.term)) {
+    termFilter.value = savedReportFilters.term;
+}
+if ([...classFilter.options].some((option) => option.value === savedReportFilters.class)) {
+    classFilter.value = savedReportFilters.class;
+}
+subjectFilter.dataset.selectedValue = savedReportFilters.subject || "";
+
+function showStatus(message, isError = false) {
+    statusMessage.textContent = message;
+    statusMessage.style.display = message ? "block" : "none";
+    statusMessage.style.color = isError ? "var(--danger)" : "var(--purple-mid)";
+}
+
+function clearLoadedResults(message = "Choose a subject to load results.") {
+    latestResultsRequest += 1;
     currentData = [];
-    loadedContext = { term: "", class: "", subject: "" };
-    document.getElementById('contextBanner').style.display = 'none';
-    document.getElementById('resultsBody').innerHTML =
-        '<tr><td colspan="5" style="text-align:center; color:#7f8c8d;">Choose a subject for this class.</td></tr>';
-});
+    loadedContext = null;
+    document.getElementById("contextBanner").style.display = "none";
+    resultsCount.textContent = message;
+    document.getElementById("resultsBody").replaceChildren();
+    const row = resultsBody.insertRow();
+    const cell = row.insertCell();
+    cell.colSpan = 6;
+    cell.className = "empty-state";
+    cell.textContent = message;
+}
+
+function selectedFilters() {
+    return {
+        academicSession: reportSession.value,
+        term: termFilter.value,
+        class: classFilter.value,
+        subject: subjectFilter.value
+    };
+}
+
+function sameFilters(left, right) {
+    return Object.keys(left).every((key) => left[key] === right[key]);
+}
 
 async function fetchResults() {
-    const studentClass = document.getElementById('classFilter').value;
-    const subject = document.getElementById('subjectFilter').value;
+    const filters = selectedFilters();
+    if (!filters.subject) {
+        clearLoadedResults("Choose a subject to load results.");
+        return;
+    }
 
-    if(!subject) return; // Silent return if no subject selected yet
-
+    document.getElementById("searchInput").value = "";
+    clearLoadedResults("Loading results for the selected filters…");
+    const requestId = latestResultsRequest;
+    showStatus("Loading results…");
+    const query = new URLSearchParams({
+        academicSession: filters.academicSession,
+        term: filters.term,
+        class: filters.class,
+        subject: filters.subject
+    });
     try {
-        const response = await fetch(
-            `/admin/api/results-data?class=${encodeURIComponent(studentClass)}&subject=${encodeURIComponent(subject)}`
-        );
+        const response = await fetch(`/admin/api/results-data?${query}`);
         const result = await response.json();
-        if (!response.ok || !Array.isArray(result)) {
-            throw new Error(result.message || "Results could not be loaded for this class and subject.");
+        if (requestId !== latestResultsRequest || !sameFilters(filters, selectedFilters())) return;
+        if (!response.ok || !result.success || !Array.isArray(result.rows)) {
+            throw new Error(result.message || "Results could not be loaded.");
         }
-        currentData = result;
 
-        // Update valid context only after successful fetch
+        currentData = result.rows;
         loadedContext = {
-             term: document.getElementById('termFilter').value,
-             class: studentClass,
-             subject: subject
+            ...filters,
+            paperId: result.paperId || "",
+            examMaximumMarks: result.examMaximumMarks,
+            markSplit: result.markSplit
         };
-
-        // Show Vibrant Banner
-        const banner = document.getElementById('contextBanner');
-        banner.style.display = 'block';
-        banner.textContent = `Viewing ${subject} for ${studentClass}, ${loadedContext.term.replace('_', ' ').toUpperCase()}`;
-
+        const banner = document.getElementById("contextBanner");
+        banner.style.display = "block";
+        banner.textContent =
+            `Viewing ${filters.subject} · ${filters.class} · ${filters.term.replace(/_/g, " ")} · ${filters.academicSession}`;
         renderTable(currentData);
-    } catch (err) {
-        alert("Error loading data from database.");
+        showStatus(result.marksError || (!result.paperId
+            ? "No exam paper is configured for this session and term. Students are shown as not taken."
+            : ""));
+        if (result.marksError) showStatus(result.marksError, true);
+    } catch (error) {
+        if (requestId !== latestResultsRequest) return;
+        clearLoadedResults(error.message || "Results could not be loaded.");
+        showStatus(error.message || "Results could not be loaded.", true);
     }
 }
 
 function renderTable(data) {
-    const body = document.getElementById('resultsBody');
-    body.innerHTML = '';
-
-    if(data.length === 0) {
-        body.innerHTML = '<tr><td colspan="5" style="text-align:center;">No records found.</td></tr>';
+    const body = document.getElementById("resultsBody");
+    body.replaceChildren();
+    const submittedCount = currentData.filter((row) => row.result_id !== null).length;
+    resultsCount.textContent = loadedContext
+        ? `${data.length === currentData.length ? currentData.length : `${data.length} of ${currentData.length}`} students · ${submittedCount} submitted`
+        : "Choose a class and subject to view results.";
+    if (!data.length) {
+        const row = body.insertRow();
+        const cell = row.insertCell();
+        cell.colSpan = 6;
+        cell.className = "empty-state";
+        cell.textContent = "No students found for this class.";
         return;
     }
 
-    data.forEach(row => {
-        const displayScore = row.weighted_score !== null ? row.weighted_score : "---";
-        const rawDisplay = row.score !== null ? `${row.score}/${row.total}` : '<span class="not-taken">Not Taken</span>';
+    data.forEach((result) => {
+        const row = body.insertRow();
+        [result.admission_no, result.surname, result.class].forEach((value) => {
+            row.insertCell().textContent = value || "—";
+        });
+        const scoreCell = row.insertCell();
+        if (result.result_id !== null && result.score !== null && result.score !== undefined) {
+            scoreCell.textContent = `${result.score}/${result.total}`;
+        } else {
+            scoreCell.textContent = "Not Taken";
+            scoreCell.className = "not-taken";
+        }
+        const badgeCell = row.insertCell();
+        const badge = document.createElement("span");
+        badge.className = "score-badge";
+        badge.textContent = result.weighted_score !== null && result.weighted_score !== undefined
+            ? result.weighted_score
+            : "—";
+        badgeCell.appendChild(badge);
 
-        body.innerHTML += `
-            <tr>
-                <td>${row.admission_no}</td>
-                <td>${row.surname}</td>
-                <td>${row.class}</td>
-                <td>${rawDisplay}</td>
-                <td><span class="score-badge">${displayScore}</span></td>
-            </tr>
-        `;
+        const auditCell = row.insertCell();
+        if (!result.result_id) {
+            auditCell.textContent = "—";
+            return;
+        }
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "answer-audit-button";
+        button.textContent = result.answer_available ? "See answers · Excel" : "Unavailable";
+        button.disabled = !result.answer_available;
+        button.title = result.answer_available
+            ? "Download the signed question-by-question answer audit"
+            : "Question-level answers were not retained for this older submission";
+        button.addEventListener("click", () => downloadScorecard(result));
+        auditCell.appendChild(button);
     });
 }
 
 function filterTable() {
-    const searchTerm = document.getElementById('searchInput').value.toLowerCase();
-    const filtered = currentData.filter(row =>
-        row.surname.toLowerCase().includes(searchTerm) ||
-        row.admission_no.toLowerCase().includes(searchTerm)
-    );
-    renderTable(filtered);
+    const searchTerm = document.getElementById("searchInput").value.toLowerCase();
+    renderTable(currentData.filter((row) =>
+        String(row.surname || "").toLowerCase().includes(searchTerm) ||
+        String(row.admission_no || "").toLowerCase().includes(searchTerm)
+    ));
 }
 
 function resetFilters() {
-    document.getElementById('subjectFilter').value = "";
-    document.getElementById('searchInput').value = "";
-    document.getElementById('contextBanner').style.display = 'none'; // Hide banner
-    currentData = [];
-    document.getElementById('resultsBody').innerHTML = '<tr><td colspan="5" style="text-align:center; color:#7f8c8d;">Select criteria and click View Results</td></tr>';
+    reportSession.selectedIndex = 0;
+    termFilter.value = "First_term";
+    classFilter.value = "JSS1";
+    subjectFilter.dataset.selectedValue = "";
+    subjectFilter.value = "";
+    document.getElementById("searchInput").value = "";
+    saveReportFilters();
+    classFilter.dispatchEvent(new Event("change"));
+    showStatus("");
 }
 
-// SERVER-SIDE EXCEL EXPORT (DIRECT TO FOLDER)
-async function exportToExcel() {
-    if(currentData.length === 0) return alert("No data to export! Load results first.");
-
-    // SAFETY: Use the variables from the LAST SUCCESSFUL LOAD, not the dropdowns
-    const { term, class: studentClass, subject } = loadedContext;
-
-    const status = document.getElementById('statusMsg');
-
-    status.style.display = 'inline';
-    status.style.color = 'var(--purple-mid)';
-    status.innerText = "⏳ Saving to folder...";
-
+async function downloadScorecard(row) {
+    if (!loadedContext) return;
     try {
-        const response = await fetch('/admin/save-excel-to-folder', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                term: term,
-                class: studentClass,
-                subject: subject,
-                data: currentData
-            })
+        const query = new URLSearchParams({
+            academicSession: loadedContext.academicSession,
+            term: loadedContext.term,
+            class: loadedContext.class,
+            subject: loadedContext.subject
         });
-
-        const result = await response.json();
-
-        if(result.success) {
-            status.style.color = '#15803d';
-            status.innerText = "✅ Successfully saved to your Report Card folder!";
-            setTimeout(() => { status.style.display = 'none'; }, 5000);
-            alert(`File saved to: ${term}/${studentClass}`);
-        } else {
-            throw new Error(result.message);
+        const response = await fetch(`/admin/api/student-scorecard/${encodeURIComponent(row.result_id)}?${query}`);
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.message || "The answer audit could not be downloaded.");
         }
-    } catch (err) {
-        status.style.color = 'var(--danger)';
-        status.innerText = "❌ Error: Could not save file.";
-        console.error(err);
-        alert("Failed to save to folder. Is the server running?");
+        const blob = await response.blob();
+        const filenameMatch = (response.headers.get("Content-Disposition") || "").match(/filename="([^"]+)"/i);
+        triggerBrowserDownload(blob, filenameMatch ? filenameMatch[1] : "student_answer_audit.xlsx");
+    } catch (error) {
+        showStatus(error.message || "The signed answer audit could not be downloaded.", true);
     }
 }
 
-function exportToPDF() {
-    if(currentData.length === 0) return alert("No data to export!");
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF();
-    const studentClass = document.getElementById('classFilter').value;
-    const subject = document.getElementById('subjectFilter').value;
+document.getElementById("verifyScorecardButton").addEventListener("click", async () => {
+    const fileInput = document.getElementById("scorecardFile");
+    const status = document.getElementById("verifyScorecardStatus");
+    const changesContainer = document.getElementById("verificationChanges");
+    const button = document.getElementById("verifyScorecardButton");
+    changesContainer.replaceChildren();
+    changesContainer.classList.remove("visible");
+    if (!fileInput.files.length) {
+        status.className = "error";
+        status.textContent = "Choose a scorecard file first.";
+        return;
+    }
+    const formData = new FormData();
+    formData.append("scorecard", fileInput.files[0]);
+    button.disabled = true;
+    status.className = "";
+    status.textContent = "Checking signature…";
+    try {
+        const response = await fetch("/admin/api/verify-scorecard", { method: "POST", body: formData });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || "Scorecard verification failed.");
+        status.className = result.valid ? "success" : "error";
+        status.textContent = result.message;
+        if (result.changes?.length) {
+            const heading = document.createElement("h3");
+            heading.textContent = "Changed values";
+            const wrap = document.createElement("div");
+            wrap.className = "table-wrap";
+            const table = document.createElement("table");
+            const head = table.createTHead().insertRow();
+            ["Field", "Original saved value", "Value in file"].forEach((label) => {
+                const cell = document.createElement("th");
+                cell.textContent = label;
+                head.appendChild(cell);
+            });
+            const body = table.createTBody();
+            result.changes.forEach((change) => {
+                const row = body.insertRow();
+                [change.field, change.original, change.file].forEach((value) => {
+                    row.insertCell().textContent = String(value ?? "");
+                });
+            });
+            wrap.appendChild(table);
+            changesContainer.append(heading, wrap);
+            changesContainer.classList.add("visible");
+        } else if (!result.valid && !result.originalAuditTrusted) {
+            const explanation = document.createElement("p");
+            explanation.className = "analytics-note";
+            explanation.textContent = result.sourceRecordFound
+                ? "No trusted original values are available for comparison."
+                : "This file's original database record was not found.";
+            changesContainer.appendChild(explanation);
+            changesContainer.classList.add("visible");
+        }
+    } catch (error) {
+        status.className = "error";
+        status.textContent = error.message || "Scorecard verification failed.";
+    } finally {
+        button.disabled = false;
+    }
+});
 
-    doc.setFontSize(16);
-    doc.text("TLMPS CBT Result Archive", 14, 20);
-    doc.setFontSize(10);
-    doc.text(`Subject: ${subject} | Class: ${studentClass} | Date: ${new Date().toLocaleDateString()}`, 14, 28);
-
-    const tableRows = currentData.map(row => [
-        row.admission_no,
-        row.surname,
-        row.class,
-        row.score !== null ? `${row.score}/${row.total}` : 'ABSENT',
-        row.weighted_score !== null ? row.weighted_score : '0'
-    ]);
-
-    doc.autoTable({
-        startY: 35,
-        head: [['Adm No', 'Surname', 'Class', 'Raw', 'MCQ (30)']],
-        body: tableRows,
-        theme: 'grid'
+function openReportDirectoryStore() {
+    return new Promise((resolve, reject) => {
+        const request = indexedDB.open("tlmps-report-card-folders", 1);
+        request.onupgradeneeded = () => request.result.createObjectStore("settings");
+        request.onerror = () => reject(request.error);
+        request.onsuccess = () => resolve(request.result);
     });
-
-    doc.save(`${studentClass}_${subject}_Archive.pdf`);
 }
+
+async function restoreReportDirectory() {
+    if (!("indexedDB" in window)) return;
+    let database;
+    try {
+        database = await openReportDirectoryStore();
+        savedReportParent = await new Promise((resolve, reject) => {
+            const transaction = database.transaction("settings", "readonly");
+            const request = transaction.objectStore("settings").get("parentDirectory");
+            request.onsuccess = () => resolve(request.result || null);
+            request.onerror = () => reject(request.error);
+        });
+    } catch (error) {
+        console.warn("Saved report folder could not be restored:", error);
+    } finally {
+        database?.close();
+    }
+}
+
+async function rememberReportDirectory(directory) {
+    if (!("indexedDB" in window)) return;
+    const database = await openReportDirectoryStore();
+    try {
+        await new Promise((resolve, reject) => {
+            const transaction = database.transaction("settings", "readwrite");
+            transaction.objectStore("settings").put(directory, "parentDirectory");
+            transaction.oncomplete = resolve;
+            transaction.onerror = () => reject(transaction.error);
+            transaction.onabort = () => reject(transaction.error);
+        });
+    } finally {
+        database.close();
+    }
+}
+
+async function resolveReportDirectory(context = loadedContext) {
+    if (typeof window.showDirectoryPicker !== "function" || !savedReportParent) {
+        if (typeof window.showDirectoryPicker !== "function") return null;
+        const picked = await window.showDirectoryPicker({
+            id: "tlmps-report-card-folder",
+            mode: "readwrite",
+            startIn: "desktop"
+        });
+        savedReportParent = picked;
+        await rememberReportDirectory(picked);
+    } else {
+        let permission = await savedReportParent.queryPermission({ mode: "readwrite" });
+        if (permission !== "granted") {
+            permission = await savedReportParent.requestPermission({ mode: "readwrite" });
+        }
+        if (permission !== "granted") {
+            savedReportParent = await window.showDirectoryPicker({
+                id: "tlmps-report-card-folder",
+                mode: "readwrite",
+                startIn: "desktop"
+            });
+            await rememberReportDirectory(savedReportParent);
+        }
+    }
+
+    const root = await savedReportParent.getDirectoryHandle("TLMPS REPORT CARD", { create: true });
+    const sessionName = context.academicSession.replace(/[\\/]/g, "-");
+    const sessionFolder = await root.getDirectoryHandle(sessionName, { create: true });
+    const termFolder = await sessionFolder.getDirectoryHandle(context.term, { create: true });
+    return termFolder.getDirectoryHandle(context.class, { create: true });
+}
+
+function triggerBrowserDownload(blob, filename) {
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+async function saveReportBlob(folderPromise, blob, filename, context) {
+    const folder = await folderPromise;
+    if (folder) {
+        const file = await folder.getFileHandle(filename, { create: true });
+        const writable = await file.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        showStatus(`Saved to TLMPS REPORT CARD/${context.academicSession.replace(/[\\/]/g, "-")}/${context.term}/${context.class}/${filename}`);
+        return;
+    }
+    if (typeof JSZip !== "function") {
+        throw new Error("This browser cannot choose folders and the archive tool failed to load.");
+    }
+    const archive = new JSZip();
+    archive.folder("TLMPS REPORT CARD")
+        .folder(context.academicSession.replace(/[\\/]/g, "-"))
+        .folder(context.term)
+        .folder(context.class)
+        .file(filename, blob);
+    triggerBrowserDownload(
+        await archive.generateAsync({ type: "blob", compression: "DEFLATE" }),
+        "TLMPS REPORT CARD.zip"
+    );
+    showStatus("Downloaded TLMPS REPORT CARD.zip with the session, term, and class folders.");
+}
+
+function reportFileName(extension, context) {
+    const safeSubject = context.subject.replace(/[^A-Za-z0-9_-]+/g, "_");
+    const session = context.academicSession.replace(/[\\/]/g, "-");
+    return `${session}_${context.term}_${context.class}_${safeSubject}.${extension}`;
+}
+
+function canExportCurrentReport(context = loadedContext) {
+    if (!context || !context.paperId) {
+        showStatus("There is no exam paper for the selected session and term.", true);
+        return false;
+    }
+    if (!context.markSplit) {
+        showStatus("The exam mark must be 60 or less before it can fit the 40 + exam + theory = 100 report.", true);
+        return false;
+    }
+    return true;
+}
+
+async function exportToExcel(folderPromise = resolveReportDirectory(loadedContext), context = loadedContext) {
+    if (!canExportCurrentReport(context)) return;
+    showStatus("Preparing Excel report…");
+    try {
+        const response = await fetch("/admin/save-excel-to-folder", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                academicSession: context.academicSession,
+                term: context.term,
+                class: context.class,
+                subject: context.subject
+            })
+        });
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.message || "The Excel report could not be generated.");
+        }
+        await saveReportBlob(folderPromise, await response.blob(), reportFileName("xlsx", context), context);
+    } catch (error) {
+        showStatus(error.name === "AbortError" ? "Folder selection was cancelled." : error.message, true);
+    }
+}
+
+async function exportToPDF(folderPromise = resolveReportDirectory(loadedContext), context = loadedContext) {
+    if (!canExportCurrentReport(context)) return;
+    if (!window.jspdf?.jsPDF) {
+        showStatus("The PDF tool could not be loaded. Check the connection and try again.", true);
+        return;
+    }
+    const { jsPDF } = window.jspdf;
+    const document = new jsPDF({ orientation: "landscape" });
+    document.setFontSize(16);
+    document.text("TLMPS CBT Result Report", 14, 18);
+    document.setFontSize(10);
+    document.text(
+        `${context.academicSession} · ${context.term.replace(/_/g, " ")} · ${context.class} · ${context.subject}`,
+        14,
+        26
+    );
+    const tableRows = currentData.map((row) => [
+        row.admission_no || "",
+        row.surname || "",
+        row.class || "",
+        row.score === null || row.score === undefined ? "" : `${row.score}/${row.total}`,
+        row.weighted_score ?? "",
+        row.result_id ? "" : "Not taken"
+    ]);
+    document.autoTable({
+        startY: 32,
+        head: [[
+            "Adm No",
+            "Surname",
+            "Class",
+            "Raw Score",
+            `MCQ (${context.markSplit.mcqMarks})`,
+            "Status"
+        ]],
+        body: tableRows,
+        theme: "grid"
+    });
+    try {
+        await saveReportBlob(folderPromise, document.output("blob"), reportFileName("pdf", context), context);
+    } catch (error) {
+        showStatus(error.name === "AbortError" ? "Folder selection was cancelled." : error.message, true);
+    }
+}
+
+function requestReportExport(exporter) {
+    if (!canExportCurrentReport()) return;
+    const context = { ...loadedContext };
+    let promptSeen = false;
+    try {
+        promptSeen = localStorage.getItem(REPORT_FOLDER_PROMPT_KEY) === "true";
+    } catch (error) {
+        console.warn("Report folder setup preference could not be read:", error);
+    }
+    if (!promptSeen) {
+        pendingReportExport = { exporter, context };
+        document.getElementById("folderFallbackNote").hidden =
+            typeof window.showDirectoryPicker === "function";
+        reportFolderDialog.showModal();
+        return;
+    }
+    exporter(resolveReportDirectory(context), context);
+}
+
+document.getElementById("cancelFolderSetup").addEventListener("click", () => {
+    pendingReportExport = null;
+    reportFolderDialog.close();
+});
+document.getElementById("confirmFolderSetup").addEventListener("click", () => {
+    const pending = pendingReportExport;
+    pendingReportExport = null;
+    reportFolderDialog.close();
+    if (!pending) return;
+
+    const folderPromise = resolveReportDirectory(pending.context);
+    Promise.resolve(folderPromise)
+        .then(() => {
+            try {
+                localStorage.setItem(REPORT_FOLDER_PROMPT_KEY, "true");
+            } catch (error) {
+                console.warn("Report folder setup preference could not be saved:", error);
+            }
+            return pending.exporter(folderPromise, pending.context);
+        })
+        .catch((error) => {
+            showStatus(error.name === "AbortError" ? "Folder selection was cancelled." : error.message, true);
+        });
+});
+
+document.getElementById("sessionFilter").addEventListener("change", () => {
+    saveReportFilters();
+    document.getElementById("searchInput").value = "";
+    if (subjectFilter.value) fetchResults();
+    else clearLoadedResults();
+});
+document.getElementById("termFilter").addEventListener("change", () => {
+    saveReportFilters();
+    document.getElementById("searchInput").value = "";
+    if (subjectFilter.value) fetchResults();
+    else clearLoadedResults();
+});
+document.getElementById("classFilter").addEventListener("change", () => {
+    subjectFilter.dataset.selectedValue = "";
+    subjectFilter.value = "";
+    saveReportFilters();
+    document.getElementById("searchInput").value = "";
+    clearLoadedResults("Choose a subject for this class.");
+});
+document.getElementById("subjectFilter").addEventListener("subjectoptionsloaded", () => {
+    saveReportFilters();
+    if (subjectFilter.value) fetchResults();
+});
+document.getElementById("subjectFilter").addEventListener("change", () => {
+    saveReportFilters();
+    fetchResults();
+});
+document.getElementById("searchInput").addEventListener("input", filterTable);
+document.getElementById("exportExcelButton").addEventListener("click", () => requestReportExport(exportToExcel));
+document.getElementById("exportPdfButton").addEventListener("click", () => requestReportExport(exportToPDF));
+document.getElementById("resetFiltersButton").addEventListener("click", resetFilters);
+restoreReportDirectory();
 </script>
 </body>
 </html>

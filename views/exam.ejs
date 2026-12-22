@@ -7,13 +7,29 @@
   <link rel="stylesheet" href="/styles/tlmps-exam.css">
   <script>
     window.MathJax = {
+      loader: {
+        paths: { ui: "/mathjax/ui" },
+        load: ["[ui]/safe"]
+      },
       tex: {
         inlineMath: [["$", "$"], ["\\(", "\\)"]],
         displayMath: [["$$", "$$"], ["\\[", "\\]"]],
         processEscapes: true
       },
       startup: { typeset: false },
-      options: { enableMenu: false }
+      options: {
+        enableMenu: false,
+        safeOptions: {
+          allow: { URLs: "safe", classes: "none", cssIDs: "none", styles: "none" },
+          safeProtocols: {
+            http: true,
+            https: true,
+            file: false,
+            javascript: false,
+            data: false
+          }
+        }
+      }
     };
   </script>
   <script id="MathJax-script" src="/mathjax/tex-mml-chtml.js"></script>
@@ -165,27 +181,35 @@
   <script src="/vendor/mathjs/math.js"></script>
   <script>
     const examData = JSON.parse(document.getElementById("exam-data-bucket").textContent);
+    const examUrl = new URL(window.location.href);
+    if (!examData.paperId) examData.paperId = examUrl.searchParams.get("paperId");
+    if (!examData.subject) {
+      examData.subject = decodeURIComponent(examUrl.pathname.split("/").pop() || "");
+    }
     const serverProgress = JSON.parse(document.getElementById("progress-data-bucket").textContent);
     const studentAdmission = "<%= student.admission_no.replace(/"/g, '\\"') %>";
-    const storageKey = `exam_${examData.subject.replace(/\s+/g, "_")}_${studentAdmission}`;
+    const storagePrefix = `exam_${examData.subject.replace(/\s+/g, "_")}_${studentAdmission}`;
+    const storageKey = `${storagePrefix}_${examData.paperId}`;
+    const legacyStorageKey = `${storagePrefix}_undefined`;
     let timeLeft = Math.floor(<%= timeLeft %> / 1000);
     let localProgress = {};
-    try { localProgress = JSON.parse(localStorage.getItem(storageKey)) || {}; } catch (_) {}
+    try {
+      const savedLocalProgress = localStorage.getItem(storageKey) ||
+        localStorage.getItem(legacyStorageKey);
+      localProgress = JSON.parse(savedLocalProgress) || {};
+      if (!localStorage.getItem(storageKey) && savedLocalProgress) {
+        localStorage.setItem(storageKey, savedLocalProgress);
+      }
+    } catch (error) {
+      console.error("Locally saved exam progress could not be restored:", error);
+    }
     const localProgressTimestamp = Number(localProgress.updatedAt);
     const serverProgressTimestamp = Number(serverProgress.updatedAt);
     const localProgressIsNewer = Number.isFinite(localProgressTimestamp) &&
       localProgressTimestamp > serverProgressTimestamp;
-    const legacyLocalProgress = !Number.isFinite(localProgressTimestamp) &&
-      localProgress.answers && typeof localProgress.answers === "object";
     const savedProgress = localProgressIsNewer
       ? localProgress
-      : legacyLocalProgress
-        ? {
-            answers: { ...(serverProgress.answers || {}), ...localProgress.answers },
-            flags: [...new Set([...(serverProgress.flags || []), ...(localProgress.flags || [])])],
-            updatedAt: serverProgressTimestamp
-          }
-        : serverProgress;
+      : serverProgress;
     const restoredIndex = Number(savedProgress.currentIndex);
     let currentIndex = Number.isSafeInteger(restoredIndex) &&
       restoredIndex >= 0 && restoredIndex < examData.questions.length
@@ -197,24 +221,6 @@
     const letters = ["A", "B", "C", "D"];
     let answerSavePromise = null;
     let submissionInProgress = false;
-
-    function escapeHtml(value) {
-      return String(value ?? "")
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;");
-    }
-
-    function hasMathText(value) {
-      const text = String(value || "");
-      return /(^|[^A-Za-z])\$[^$]+\$/.test(text) ||
-        /\\(?:frac|times|div|sqrt|sum|int|%)/.test(text);
-    }
-
-    function prepareTextForTypesetting(value) {
-      const text = String(value || "");
-      return hasMathText(text) ? text : escapeHtml(text);
-    }
 
     function saveToLocalStorage() {
       try {
@@ -228,10 +234,20 @@
     }
 
     function typesetMath(root) {
-      if (!window.MathJax || !window.MathJax.typesetPromise) return;
-      window.MathJax.typesetPromise(root ? [root] : undefined).catch(error => {
-        console.error("MathJax typesetting failed:", error);
-      });
+      const mathJax = window.MathJax;
+      if (!mathJax || !mathJax.startup || !mathJax.typesetPromise) {
+        console.error("MathJax is unavailable; mathematical notation could not be rendered.");
+        return;
+      }
+      const targets = root ? [root] : undefined;
+      Promise.resolve(mathJax.startup.promise)
+        .then(() => {
+          if (targets) mathJax.typesetClear(targets);
+          return mathJax.typesetPromise(targets);
+        })
+        .catch(error => {
+          console.error("MathJax typesetting failed:", error);
+        });
     }
 
     function displayQuestion() {
@@ -243,7 +259,7 @@
       qContent.replaceChildren();
       const questionText = document.createElement("p");
       questionText.className = "question-text";
-      questionText.innerHTML = prepareTextForTypesetting(question.text || "");
+      questionText.textContent = String(question.text ?? "");
       qContent.appendChild(questionText);
       if (question.image) {
         const image = document.createElement("img");
@@ -269,7 +285,7 @@
         letter.textContent = letters[index];
         const text = document.createElement("span");
         text.className = "option-text";
-        text.innerHTML = prepareTextForTypesetting(option || "");
+        text.textContent = String(option ?? "");
         label.append(radio, letter, text);
         optionsContainer.appendChild(label);
       });
@@ -298,7 +314,7 @@
       fetch("/api/ping", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject: examData.subject })
+        body: JSON.stringify({ subject: examData.subject, paperId: examData.paperId })
       }).catch(() => {});
       saveAnswersToServer();
     }
@@ -306,6 +322,7 @@
     function saveAnswersToServer() {
       const progress = {
         subject: examData.subject,
+        paperId: examData.paperId,
         studentAnswers: { ...answers },
         flags: Object.keys(flags).filter(index => flags[index]).map(Number),
         currentIndex
@@ -435,11 +452,17 @@
           const response = await fetch("/submit-results", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ subject: examData.subject, studentAnswers: answers })
+            body: JSON.stringify({
+              subject: examData.subject,
+              paperId: examData.paperId,
+              studentAnswers: answers,
+              automatic: options.automatic === true
+            })
           });
           const result = await response.json();
           if (result.success) {
             localStorage.removeItem(storageKey);
+            localStorage.removeItem(legacyStorageKey);
             showSubmissionStatus("Submission successful", "Your answers have been recorded and the examination is complete.", "Opening the student dashboard...");
             setTimeout(() => { window.location.href = "/dashboard"; }, 1200);
             return;
@@ -649,12 +672,12 @@
       fetch("/api/ping", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ subject: examData.subject })
+        body: JSON.stringify({ subject: examData.subject, paperId: examData.paperId })
       }).catch(() => {});
     }, 30000);
 
     displayQuestion();
-    if (localProgressIsNewer || legacyLocalProgress) {
+    if (localProgressIsNewer) {
       saveAnswersToServer();
     }
   </script>

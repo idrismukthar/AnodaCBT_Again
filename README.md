@@ -31,7 +31,7 @@
 | **Soft lilac** · `#F4F0FA` | Breathing room behind the school’s clear, step-by-step instructions. |
 | **Lemon green** · `#84CC16` | A sparing highlight for key actions and “you’re ready” moments. |
 
-TTL CBT is a school examination website. A teacher prepares papers on one computer. Students connect to that computer using a browser, sign in, and take their exams. Student records, results, and exam progress are stored in a local SQLite database; question papers are saved in the project’s `data/exams/` folder.
+TTL CBT is a school examination website. A teacher prepares papers on one computer. Students connect to that computer using a browser, sign in, and take their exams. Student records, results, exam progress, and question papers are stored in a local SQLite database. Existing JSON papers in `data/exams/` are imported into the database on startup and are left in place as source files.
 
 This guide is for someone who has never built a website. Follow the numbered steps; you do not need to write JavaScript or HTML.
 
@@ -52,7 +52,7 @@ This guide is for someone who has never built a website. Follow the numbered ste
 
 | 📝 Prepare | 🎓 Sit exams | 📊 Manage |
 | --- | --- | --- |
-| Create questions one at a time or upload many from an Excel template. | Students sign in from devices on the same local network and take active papers. | Staff manage subjects, papers, submissions, and results from the admin pages. |
+| Create questions one at a time or upload papers from Excel or JSON templates. | Students sign in from devices on the same local network and take active papers. | Staff manage subjects, papers, submissions, and results from the admin pages. |
 | Format mathematical questions with LaTeX. | Unsubmitted work can be resumed with saved answers and flags. | Student records can be imported from class spreadsheets. |
 
 ## 🧰 What you need
@@ -123,12 +123,13 @@ The computer prints a long random value. Keep it private.
 
 1. In PowerShell, run `notepad .env`.
 2. If Notepad asks whether to create the file, choose **Yes**.
-3. Put these lines in the file, replacing the words after `SESSION_SECRET=` with the random value printed above:
+3. Put these lines in the file, replacing the example values with private values. Generate a second random value for `CBT_BACKUP_ENCRYPTION_KEY` and store a secure copy separately from this computer:
 
    ```text
    SESSION_SECRET=paste-your-private-random-value-here
    PORT=3000
-   ```
+CBT_BACKUP_ENCRYPTION_KEY=paste-a-different-random-value-here
+```
 
 4. Save the file and close Notepad.
 
@@ -191,7 +192,7 @@ SSS2.xlsx
 SSS3.xlsx
 ```
 
-You can import one or more classes, but include every class you want to keep in the database before importing. Importing replaces the current student list with the records found in the workbooks. A missing class workbook is treated as having no students in that class.
+The importer supports a full replacement or an update limited to selected classes. A full replacement requires all six class workbooks to be present. A missing workbook is reported and blocks the import; it is never treated as an empty class. A selected-class update only changes the named classes and leaves all other classes untouched.
 
 The first row of each workbook must contain column headings. Use these student-information headings:
 
@@ -220,15 +221,23 @@ The importer treats a non-empty subject cell as “this student takes this subje
 2. Add the subjects first, as explained in Step 6.
 3. Save your class workbooks in the project folder with the exact names shown above.
 4. Close the workbooks in Excel or LibreOffice.
-5. In PowerShell or Terminal, run:
+5. In PowerShell or Terminal, preview a full import:
 
    ```text
    node importer.js
    ```
 
-6. Read the result. If it says a subject is not registered, add that subject to the correct level in **Subjects**, then run the import again.
+   To update selected classes only, list each class explicitly:
 
-> **Important: importing replaces student records.** Before running the importer on a working school database, make a safe backup of `data/school.db` and check that all the class workbooks you need are present and correct. Do not use the example row above as real school data.
+   ```text
+   node importer.js --classes JSS1,SSS1
+   ```
+
+6. Review the preview. It lists every expected workbook, the records in each file, the existing records that would be replaced, and any validation errors. The importer creates and verifies a database backup before asking for confirmation.
+7. Type the exact confirmation shown (`REPLACE ALL` for a full import, or `UPDATE JSS1,SSS1` for the selected classes). Any other response cancels without changing student records.
+8. Read the detailed import report. If the preview reports an unregistered subject, add it to the correct level in **Subjects**, then run the import again.
+
+> **Important: review the preview carefully.** Missing workbooks, duplicate admission numbers, out-of-scope admission-number conflicts, invalid subjects, and empty class workbooks block an import by default. An empty workbook can be imported only with `--allow-empty`, which intentionally removes existing records in that class. A verified timestamped backup is created in `backups/` before confirmation and before any database changes. Do not use the example row above as real school data.
 
 ### Student photos
 
@@ -243,20 +252,16 @@ Only a staff member who has been given an account can use the question-setting a
 1. Sign in at `http://localhost:3000/teacher`.
 2. Open **Question Setter**.
 3. Select **New Exam**.
-4. Choose the academic session, term, class, subject, and duration. Sessions are generated each year starting with `2025/2026`, so no annual code edit is needed.
+4. Choose the academic session, term, class, subject, and duration. Sessions are generated starting at 2025/2026 and advance automatically each year.
 5. Add each question and its four answer choices.
 6. Select the correct answer and save the paper.
-
-The **Exam Library** filters saved papers by session and term, then by class. You can edit or download a paper, or delete it after deactivating it; deletion is refused while the paper has an unfinished student attempt. The dark-mode button is in the top navigation on staff and superadmin pages, and its preference is remembered in that browser.
-
-On the first start after this update, older papers that do not yet have session metadata are assigned to the current generated session. Use **Edit** in the Exam Library to assign a different session where appropriate.
 
 ### Add many questions from Excel
 
 Bulk upload is a feature inside **Question Setter**, not a separate project:
 
 1. Sign in as a superadmin and open **Question Setter**.
-2. Select **Bulk Upload Questions**. You can also use `http://localhost:3000/admin/bulk-upload`; it opens the same tool.
+2. Select **Upload Bulk Questions for Excel**. You can also use `http://localhost:3000/admin/bulk-upload`; it opens the same tool.
 3. Select the academic session, term, class, subject, and exam duration.
 4. Select **Download Excel Template**. Keep the column headings exactly as they are.
 5. Remove the example row and add one question per spreadsheet row. Fill in `Question`, `A`, `B`, `C`, and `D`.
@@ -277,6 +282,18 @@ The headings must remain `Question`, `A`, `B`, `C`, `D`, `Correct_Index`, and `I
 
 After the paper is saved, a superadmin must turn it on from **Exam Control** (`/admin`) before students can see it.
 
+### Add or edit a paper using JSON
+
+1. In **Question Setter**, select **Upload Bulk Questions for Json**.
+2. Choose the academic session, term, class, subject, duration, and number of questions, then select **Download JSON Template**.
+3. Fill each question's `text`, four `options`, and `correct` answer index (`0` to `3`). `image` is optional. Keep the generated `questionId` values so each question keeps its unique ID when edited later.
+4. Choose the finished `.json` file and select **Save JSON Paper**. The paper is stored in SQLite with a unique paper ID, academic session, and term.
+5. In the Exam Library, choose an academic session and term from the dropdowns, then select a class from the horizontal class buttons below to see its papers. Use **Edit** to revise a paper, the download icon to save its JSON for another editor, or the delete icon to remove it. Deleting is blocked while a paper is active or has an unfinished student attempt; recorded results are kept.
+
+Each academic-session/term/class/subject combination has one saved paper; saving another paper for the same combination updates that paper. Exam Control groups papers by class and filters them by academic session and term. Exam activation, student completion, and results are tied to the selected saved paper, so papers from different sessions remain separate. A paper cannot be switched while students still have an unfinished attempt for another saved paper.
+
+When upgrading an existing database, papers saved from 2025 onward are assigned a session from their original saved year; older records default to the current session. Review existing papers in **Edit JSON** and select the correct session if needed.
+
 ### 9 · Let students take exams
 
 The student login page is `http://localhost:3000/`. Each student signs in using the student's own admission number, surname, and class. Do not put real login details in examples, screenshots, source code, or public support messages.
@@ -289,7 +306,15 @@ Students can only take a paper when all of these are true:
 
 The exam page shows the time limit. A student who has started but not submitted a paper can return and resume it; saved answers and flags are kept in the database.
 
-### 10 · Let other computers connect
+### 10 · Review and verify student answer scorecards
+
+Open **Results** in the staff navigation, then choose the term, class, and subject. A submitted student's **See answers · Excel** button downloads a workbook named with the student, class, term, and subject. Its Answers sheet lists every question, the selected option, the correct option, and whether the response was correct.
+
+Question-level audits are retained for submissions recorded after this feature is enabled. Earlier result totals are preserved, but the application did not retain their per-question answers, so those records cannot be reconstructed into an audit.
+
+Each workbook includes an HMAC-SHA256 integrity signature. To check a received workbook, return to **Results**, choose **Verify an exported scorecard**, select the file, and choose **Verify file**. A valid signature means the signed answers and score match the server-issued report; edits to those values are detected. Excel files are editable, so treat this as tamper detection rather than password protection.
+
+### 11 · Let other computers connect
 
 On the server computer, `http://localhost:3000` opens the site. Other computers cannot use the word `localhost` to reach your server; they need the server computer's local network address.
 
@@ -305,7 +330,7 @@ The app is intended for a trusted local network. It is not configured for safe p
 
 ## ⚠️ Windows launcher: read this before using it
 
-`Start Cbt Exam.bat` starts the app **by running `node importer.js` first**. The importer replaces the student list using the Excel workbooks in the project folder, and then the launcher starts the server.
+`Start Cbt Exam.bat` starts the app by running `node importer.js` first. The importer shows a preview, creates a verified backup, and requires exact confirmation before changing student records. If the import is cancelled or blocked, the server does not start. To start or restart the server without importing students, use:
 
 Only use this launcher when you deliberately want to import/replace the student list and have checked your workbooks and database backup. To start or restart the server **without importing students**, use:
 
@@ -326,9 +351,19 @@ The following items can contain private information or important school work. Ke
 
 The repository's `.gitignore` is set up to exclude several of these files, but still check what you are uploading before every GitHub push. Never assume that a private file is safe to upload.
 
-To make a backup, stop the server with **Ctrl+C**, then copy `data/school.db` and any required exam or image files to a secure location that only authorized people can access. Do not put the backup inside a public repository. Restart the server with `npm start` when finished.
+Use the application backup command below rather than copying the live SQLite database. Store both the backup ZIP and its separate encryption key in secure locations only authorized people can access. Do not put either in a public repository.
 
-The server uses local in-memory web sessions by default. Restarting the server signs staff out. Exam attempt progress is saved in the SQLite database, so it remains available after a restart.
+Staff and superadmin sessions expire after 8 hours by default; staff sessions also expire after 30 minutes without activity. These can be adjusted with `SUPERADMIN_SESSION_MAX_AGE_MS` and `STAFF_IDLE_TIMEOUT_MS` (between one minute and 24 hours). Student browser sessions use a 12-hour cookie. Login attempts are limited to 30 per IP every 15 minutes by default; `LOGIN_RATE_LIMIT_MAX` and `LOGIN_RATE_LIMIT_WINDOW_MS` adjust that policy. Browser write requests are checked against the current site origin. JSON requests are limited to 10 MB, URL-encoded forms to 1 MB, and uploaded exam images to 5 MB.
+
+SQLite foreign-key enforcement is enabled for every application database connection. The legacy exam-paper migration temporarily disables enforcement only while replacing its table, preserves dependent rows, then reenables enforcement and checks for violations. The server uses local in-memory web sessions by default. Restarting the server signs users out. Exam attempt progress is saved in the SQLite database, so it remains available after a restart. Static files and exam uploads use paths based on the project location, not the terminal's current directory.
+
+### Examination audit and recovery
+
+Superadmins can open **Audit trail** from the administration sidebar. It records student logins, paper assignment, attempt starts/resumes, answer saves, heartbeat interruptions and reconnects, expired/manual/automatic submissions, administrator resets, and restarts with attempts in progress. Event timestamps are written as UTC ISO timestamps and displayed in `Africa/Lagos` (Nigeria time, WAT), regardless of the server computer's display timezone. A connection interruption is detected after a missed 60-second heartbeat, so its timestamp is an observed timeout, not proof of the exact instant a device lost power or network.
+
+If the server stops unexpectedly, SQLite retains the last committed answers and the original attempt start time. Restarting the server records active-attempt recovery events and automatically finalizes any attempts whose server-calculated deadline has passed. Students sign in again, reopen the active paper, and the server restores saved answers and remaining time. Completed-exam records prevent a second submission from creating a duplicate result. Superadmins can record a dated incident report in **Audit trail** for outages or disputed submissions.
+
+New papers submitted by staff require superadmin approval before they can be activated. Previously existing papers are migrated as approved (or active if already switched on), preserving current exam access. The approval button appears beside the activation switch in Exam Control. The draft editor's pre-publication review remains separate from the published-paper approval state.
 
 ## 🧭 Common problems
 
@@ -349,34 +384,47 @@ The server uses local in-memory web sessions by default. Restarting the server s
 
 | File or folder | What it is for |
 | --- | --- |
-| `server.js` | Starts the website and handles student, staff, exam, and administration requests. |
-| `importer.js` | Reads the class Excel workbooks and replaces the student list in the database. |
+| `server.js` | Application entry point; connects the database, middleware, services, and route modules. |
+| `database/` | SQLite connection setup, base-schema initialization, and startup migrations. |
+| `middleware/` | Staff session verification and staff/superadmin access guards. |
+| `routes/` | Setter, question-bank, student, admin audit, monitoring, and examination-result endpoints. |
+| `views/admin_audit.ejs` | Superadmin audit history in Nigeria time, plus incident reports. |
+| `services/` | Exam-paper lifecycle operations that coordinate database state and the in-memory paper cache. |
+| `lib/` | Isolated business rules, scoring/signature logic, and reusable helpers. |
+| `importer.js` | Previews class workbook changes, backs up the database, and imports all or selected student classes after confirmation. |
 | `package.json` and `package-lock.json` | List the software packages and the start command. |
 | `views/` | The pages shown in the web browser. |
 | `public/` | Browser styles, scripts, MathJax files, and optional images. |
 | `public/mathjax/` | Local math display files used for equations, including when the server has no internet access. |
-| `data/exams/` | Saved exam question papers. |
+| `data/exams/` | Legacy JSON paper sources imported into SQLite at startup; new papers are stored in `data/school.db`. |
 | `data/school.db` | The local SQLite database, created when the server starts. Do not publish it. |
 | `.env` | Private settings on your computer. Create it locally; never commit it. |
 | `Start Cbt Exam.bat` | Windows shortcut that imports student spreadsheets and then starts the server. |
 
 ## ✅ Tests
 
-Run `npm test` for the automated traditional-exam unit tests. Run `npm start`, confirm the server reports that it is live on port 3000, and then open `http://localhost:3000/teacher`.
+Run `npm test` for the automated test suite, which covers database setup/migrations, staff authentication, request security, backups, audit timestamps and events, abrupt attempt recovery, paper approval, question-bank routes, and examination utilities. Run `npm start`, confirm the server reports that it is live on port 3000, and then open `http://localhost:3000/teacher`.
 
 Use fictional records for browser and import tests. Do not test on the live school database unless a backup and an approved change window are in place.
 
 ## Backup and restore
 
-Create a verified SQLite backup while the school work is paused or after confirmation that no active exam write is in progress:
+Create a coordinated application ZIP backup while the server is running or after pausing school work:
 
 ```bash
 npm run backup
 ```
 
-Backups are created in `backups/` and include a post-backup SQLite integrity check. Keep backups on a separate drive or secure removable media for the school LAN.
+Before the first backup, set a private `CBT_BACKUP_ENCRYPTION_KEY` value at least 16 characters long in `.env`, separate from `SESSION_SECRET`. Backups are created in `backups/` and contain a consistent SQLite snapshot (checked with `PRAGMA integrity_check`), legacy exam JSON, exam images, student passports, non-secret runtime settings, and the `.env` file encrypted with AES-256-GCM using a key derived with scrypt. The key itself is never included. Keep the ZIP and key on separate secure storage. Any settings supplied outside `.env` must be preserved separately.
 
-Restore a backup only with explicit approval from the system owner. Stop the server, copy the chosen verified backup over `data/school.db`, and restart the server. Never restore a database while the server is writing to the live database.
+Restore only with explicit approval from the system owner. Extract the ZIP into a temporary secure location, then restore `data/school.db`, `data/exams/`, `public/exam_images/`, and `public/passports/` to the project, replacing files only after verifying the selected backup. Restore the encrypted `.env` without overwriting an existing file:
+
+```powershell
+$env:CBT_BACKUP_ENCRYPTION_KEY = "the-separately-stored-backup-key"
+npm run restore-backup-env -- "C:\secure\path\to\backup.zip"
+```
+
+The command writes `.env` in the current project directory and refuses to overwrite an existing one. Stop the server before restoring the database or assets. Confirm the restored files are correct before restarting with `npm start`.
 
 ## LAN load check
 
@@ -386,7 +434,7 @@ With the server running on the LAN computer, run:
 LAN_TEST_USERS=20 LAN_TEST_URL=http://127.0.0.1:3000 npm run lan-load-test
 ```
 
-Repeat with `LAN_TEST_USERS=50` and a LAN IP instead of `127.0.0.1` to test the actual school network. Record average response time, p95 response time, failures, and elapsed time. This lightweight test verifies HTTP concurrency only; it is not a substitute for a full exam, answer-save, reconnect, and submission test.
+This reports status counts and average/p95 latency for each requested route. For a low-impact login-and-dashboard check, use a dedicated test student and set `LAN_TEST_SCENARIO=student-login`, `LAN_TEST_ADMISSION_NO`, `LAN_TEST_SURNAME`, and `LAN_TEST_CLASS`. This issues concurrent logins and dashboard reads, but does not start an exam or submit answers. Use only a test installation or approved test account; rate limits may reject concurrent logins. Repeat with `LAN_TEST_USERS=50` and an approved LAN address to measure the school network. This is not a substitute for a full exam, answer-save, reconnect, and submission test.
 
 ---
 
