@@ -201,7 +201,7 @@ The first row of each workbook must contain column headings. Use these student-i
 | `admission_no` | The student's school admission number |
 | `surname` | The student's surname |
 | `m_name` | The student's middle name, if any |
-| `l_name` | The student's other/last name, if any |
+| `l_name` | The student's first name, if any (legacy column name retained for workbook compatibility) |
 | `class` | The class, such as `JSS1` or `SSS2` |
 | `url` | Optional passport photo filename; leave blank if not using a photo |
 

@@ -210,6 +210,9 @@ function registerExamStartRoutes({ app, db, subjectNamesMatch, ensureSubjectForC
                   }
                   res.render("exam", {
                     student,
+                    assessmentType: "examination",
+                    assessmentLabel: "Examination",
+                    returnUrl: "/dashboard",
                     timeLeft: timeLeftMs,
                     savedAnswers,
                     savedFlags,

@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Academic Sessions</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "sessions", subtitle: "Academic Sessions" }) %>
+  <main class="page-shell">
+    <section class="hero">
+      <div class="hero-content"><h1>Academic Sessions</h1><p>Start and conclude terms, preview promotions, and activate the next session explicitly.</p></div>
+    </section>
+    <p id="sessionMessage" class="form-message" role="status"></p>
+    <% sessions.forEach(session => { %>
+      <section class="card">
+        <div class="exam-management-heading">
+          <div><h2 class="section-title"><%= session.session_name %></h2><p class="helper">Status: <strong><%= session.status %></strong></p></div>
+          <span class="pill"><%= session.start_year %>–<%= session.end_year %></span>
+          <% if (session.status === "planned") { %>
+            <button class="button button-cta button-small activate-session" type="button" data-session="<%= session.session_name %>">Activate Session</button>
+          <% } %>
+        </div>
+        <div class="three-term-grid">
+          <% ["First_term","Second_term","Third_term"].forEach(termName => {
+            const term = terms.find(t => t.academic_session === session.session_name && t.term === termName);
+          %>
+            <article class="card term-card">
+              <h3><%= termName.replace("_"," ") %></h3>
+              <p>Status: <strong><%= term ? term.status : "locked" %></strong></p>
+              <% if (session.status === "active" || session.status === "planned") { %>
+                <% if (term && term.status === "locked") { %><button class="button button-primary button-small term-action" data-session="<%= session.session_name %>" data-term="<%= termName %>" data-action="start">Start</button><% } %>
+                <% if (term && term.status === "active") { %><button class="button button-cta button-small term-action" data-session="<%= session.session_name %>" data-term="<%= termName %>" data-action="conclude">Conclude</button><% } %>
+              <% } %>
+            </article>
+          <% }) %>
+        </div>
+        <% const third = terms.find(t => t.academic_session === session.session_name && t.term === "Third_term"); %>
+        <% if (third && third.status === "concluded") { %>
+          <div class="form-actions">
+            <button class="button button-primary promotion-preview" type="button" data-session="<%= session.session_name %>">Preview Promotion</button>
+            <button class="button button-cta promotion-confirm" type="button" data-session="<%= session.session_name %>" hidden>Confirm and Execute</button>
+          </div>
+          <div class="promotion-summary helper" id="preview-<%= session.session_name.replace('/','-') %>" hidden></div>
+        <% } %>
+      </section>
+    <% }) %>
+  </main>
+  <script>
+    async function sessionRequest(url, method="POST") {
+      const response = await fetch(url, { method, headers:{ "Content-Type":"application/json" }, body: method === "POST" ? "{}" : undefined });
+      return response.json();
+    }
+    document.querySelectorAll(".activate-session").forEach(button => button.addEventListener("click", async () => {
+      if (!window.confirm(`Activate ${button.dataset.session} as the current academic session?`)) return;
+      const data = await sessionRequest(`/admin/sessions/${encodeURIComponent(button.dataset.session)}/activate`);
+      document.getElementById("sessionMessage").textContent = data.message;
+      if (data.success) setTimeout(() => location.reload(), 500);
+    }));
+    document.querySelectorAll(".term-action").forEach(button => button.addEventListener("click", async () => {
+      const data = await sessionRequest(`/admin/sessions/${encodeURIComponent(button.dataset.session)}/terms/${button.dataset.term}/${button.dataset.action}`);
+      document.getElementById("sessionMessage").textContent = data.message;
+      if (data.success) setTimeout(() => location.reload(), 500);
+    }));
+    document.querySelectorAll(".promotion-preview").forEach(button => button.addEventListener("click", async () => {
+      const data = await sessionRequest(`/admin/sessions/${encodeURIComponent(button.dataset.session)}/promotion-preview`);
+      if (!data.success) return document.getElementById("sessionMessage").textContent = data.message;
+      const summary = document.getElementById(`preview-${button.dataset.session.replace('/','-')}`);
+      summary.hidden = false;
+      summary.textContent = `Next session: ${data.preview.targetSession}. Promotions: ${Object.entries(data.preview.promotions).map(([c,n]) => `${c} ${n}`).join(", ") || "none"}. Graduations: ${data.preview.graduations}. Withdrawn excluded: ${data.preview.withdrawn}. Manual review: ${data.preview.manualReview.length}.`;
+      const confirm = button.parentElement.querySelector(".promotion-confirm");
+      confirm.hidden = false;
+      confirm.dataset.previewed = "true";
+    }));
+    document.querySelectorAll(".promotion-confirm").forEach(button => button.addEventListener("click", async () => {
+      if (!button.dataset.previewed || !window.confirm("Execute the reviewed student promotion and graduation transition?")) return;
+      const data = await sessionRequest(`/admin/sessions/${encodeURIComponent(button.dataset.session)}/promotion-confirm`);
+      document.getElementById("sessionMessage").textContent = data.message;
+      if (data.success) setTimeout(() => location.reload(), 700);
+    }));
+  </script>
+  <style>
+    .three-term-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:16px}
+    .term-card{margin:0}.promotion-summary{margin-top:14px}.admin-dialog{max-width:760px;width:calc(100% - 32px);border:0;border-radius:16px;padding:24px}
+    @media(max-width:760px){.three-term-grid{grid-template-columns:1fr}}
+  </style>
+</body>
+</html>

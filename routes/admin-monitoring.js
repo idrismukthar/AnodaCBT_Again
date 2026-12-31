@@ -30,9 +30,14 @@ function registerAdminMonitoringRoutes({ app, db, allDb, getDb, runDb, logAttemp
               students.class AS student_class,
               completed_exams.class AS exam_class,
               completed_exams.subject,
-              recent_result.paper_term
+              completed_exams.paper_id,
+              recent_result.paper_term,
+              CASE WHEN test_paper.paper_id IS NULL THEN 'examination' ELSE 'periodic_test' END AS paper_type,
+              test_paper.test_number
        FROM completed_exams
        LEFT JOIN students ON students.admission_no = completed_exams.admission_no
+       LEFT JOIN periodic_test_papers AS test_paper
+         ON test_paper.paper_id = completed_exams.paper_id
        INNER JOIN (
          SELECT admission_no, subject, class, paper_id,
                 MAX(timestamp) AS submitted_at, MAX(paper_term) AS paper_term
@@ -70,6 +75,9 @@ function registerAdminMonitoringRoutes({ app, db, allDb, getDb, runDb, logAttemp
             subject: row.subject,
             class: row.exam_class || row.student_class || "â€”",
             term: row.paper_term,
+            paperId: row.paper_id,
+            paperType: row.paper_type,
+            testNumber: row.test_number,
           });
         });
         res.json([...studentsByAdmission.values()]);
@@ -79,34 +87,50 @@ function registerAdminMonitoringRoutes({ app, db, allDb, getDb, runDb, logAttemp
   
   // 3. Reset Student (Delete Result & Completed Record)
   app.post("/admin/reset-student", requireSuperadmin, async (req, res) => {
-    const { admission_no, subject, class: examClass } = req.body;
-    if (!admission_no || !subject || !subjectLevelForClass(examClass)) {
+    const { admission_no, subject, class: examClass, paper_id: paperId } = req.body;
+    if (!admission_no || !subject || !subjectLevelForClass(examClass) ||
+        !(typeof paperId === "string" || paperId === null)) {
       return res.status(400).json({
         success: false,
-        message: "Choose a student's submitted subject and its class before clearing the result.",
+        message: "Choose a student's submitted paper, subject, and class before clearing the result.",
       });
     }
   
     try {
       await runDb("BEGIN IMMEDIATE");
+      const completedSubmission = await getDb(
+        `SELECT paper_id FROM completed_exams
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+        [admission_no, subject, examClass, paperId, paperId]
+      );
+      if (!completedSubmission) {
+        await runDb("ROLLBACK");
+        return res.status(404).json({
+          success: false,
+          message: "That submitted paper could not be found for this student.",
+        });
+      }
       const attempts = await allDb(
         `SELECT paper_id FROM exam_attempts
-         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-        [admission_no, subject, examClass]
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+        [admission_no, subject, examClass, paperId, paperId]
       );
       const results = attempts.length
         ? []
         : await allDb(
           `SELECT DISTINCT paper_id FROM results
-           WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-          [admission_no, subject, examClass]
+           WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+             AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+          [admission_no, subject, examClass, paperId, paperId]
         );
       const affectedPaperIds = [...new Set(
         [...attempts, ...results].map((row) => row.paper_id).filter(Boolean)
       )];
       const actor = req.session.teacher;
       const resetAt = new Date().toISOString();
-      for (const paperId of affectedPaperIds.length ? affectedPaperIds : [null]) {
+      for (const affectedPaperId of affectedPaperIds.length ? affectedPaperIds : [paperId]) {
         await runDb(
           `INSERT INTO exam_attempt_events
            (admission_no, class, subject, paper_id, event_type, details, created_at,
@@ -116,7 +140,7 @@ function registerAdminMonitoringRoutes({ app, db, allDb, getDb, runDb, logAttemp
             admission_no,
             examClass,
             subject,
-            paperId,
+            affectedPaperId,
             "administrator cleared the student's result and attempt so the paper can be retaken",
             resetAt,
             actor.role,
@@ -127,18 +151,27 @@ function registerAdminMonitoringRoutes({ app, db, allDb, getDb, runDb, logAttemp
       }
       await runDb(
         `DELETE FROM completed_exams
-         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-        [admission_no, subject, examClass]
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+        [admission_no, subject, examClass, paperId, paperId]
       );
       await runDb(
         `DELETE FROM results
-         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-        [admission_no, subject, examClass]
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+        [admission_no, subject, examClass, paperId, paperId]
       );
       await runDb(
         `DELETE FROM exam_attempts
-         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?`,
-        [admission_no, subject, examClass]
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+        [admission_no, subject, examClass, paperId, paperId]
+      );
+      await runDb(
+        `DELETE FROM exam_attempt_questions
+         WHERE admission_no = ? AND subject = ? COLLATE NOCASE AND class = ?
+           AND (paper_id = ? OR (paper_id IS NULL AND ? IS NULL))`,
+        [admission_no, subject, examClass, paperId, paperId]
       );
       await runDb("COMMIT");
       res.json({ success: true });

@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Live Test Management</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+  <style>
+    .periodic-management-shell { width:min(1100px,calc(100% - 32px)); margin:28px auto; }
+    .periodic-management-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+    .periodic-management-heading .section-title { margin:0; }
+    .periodic-test-stats { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; margin-bottom:18px; }
+    .periodic-test-stat { display:grid; gap:6px; border:1px solid var(--border); border-radius:14px; padding:16px; background:var(--white); }
+    .periodic-test-stat span { color:var(--muted); font-size:11px; font-weight:800; letter-spacing:.6px; text-transform:uppercase; }
+    .periodic-test-stat strong { color:var(--slate); font-size:23px; }
+    .periodic-test-row { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:12px; }
+    .periodic-test-row .exam-meta { flex:1 1 320px; }
+    .periodic-test-toggle { flex:0 0 auto; }
+    .periodic-test-message { min-height:20px; }
+    .periodic-test-message:empty { display:none; }
+    @media (max-width:620px) {
+      .periodic-management-shell { width:calc(100% - 24px); }
+      .periodic-management-heading { align-items:flex-start; flex-wrap:wrap; }
+      .periodic-test-stats { gap:8px; }
+    }
+  </style>
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "periodic-tests", subtitle: "Live Test Management" }) %>
+  <main class="periodic-management-shell">
+    <section class="periodic-test-stats" aria-label="Periodic test summary">
+      <div class="periodic-test-stat"><span>Periodic tests</span><strong id="periodicTestCount">—</strong></div>
+      <div class="periodic-test-stat"><span>Active tests</span><strong id="activePeriodicTestCount">—</strong></div>
+    </section>
+    <section class="card">
+      <div class="periodic-management-heading">
+        <h1 class="section-title">Live Test Management</h1>
+        <a class="button button-primary button-small" href="/periodic-test/setter">Create Periodic Test</a>
+      </div>
+      <p class="helper">Approve staff-submitted tests and activate or deactivate each test independently.</p>
+      <p class="field-label">Choose a class</p>
+      <div class="class-tabs" role="group" aria-label="Filter periodic tests by class">
+        <% ["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"].forEach((className) => { %>
+          <button type="button" class="class-tab" data-class="<%= className %>" aria-pressed="false">
+            <%= className.replace(/([A-Z]+)([0-9])/, "$1 $2") %>
+          </button>
+        <% }) %>
+      </div>
+      <p class="field-label">Filter tests</p>
+      <div class="filter-row">
+        <select id="testSessionFilter" class="field-input" aria-label="Filter tests by academic session">
+          <option value="all">All sessions</option>
+          <% academicSessions.forEach((session) => { %>
+            <option value="<%= session %>" <%= session === currentAcademicSession ? "selected" : "" %>><%= session %></option>
+          <% }) %>
+        </select>
+        <select id="testTermFilter" class="field-input" aria-label="Filter tests by term">
+          <option value="all">All terms</option>
+          <option value="first">First term</option>
+          <option value="second">Second term</option>
+          <option value="third">Third term</option>
+        </select>
+        <input id="periodicTestSearch" class="field-input" type="search" placeholder="Search subject or test number">
+      </div>
+      <p id="periodicTestFilterMessage" class="helper" aria-live="polite"></p>
+      <div id="periodicTestList" class="exam-list" aria-live="polite">
+        <p class="empty-state">Loading periodic tests…</p>
+      </div>
+      <div id="periodicTestEmpty" class="empty-state" hidden>No periodic tests match these filters.</div>
+      <p id="periodicTestMessage" class="toast periodic-test-message" role="status" aria-live="polite"></p>
+    </section>
+  </main>
+  <script>
+    const list = document.getElementById("periodicTestList");
+    const message = document.getElementById("periodicTestMessage");
+    const sessionFilter = document.getElementById("testSessionFilter");
+    const termFilter = document.getElementById("testTermFilter");
+    const search = document.getElementById("periodicTestSearch");
+    const empty = document.getElementById("periodicTestEmpty");
+    const classTabs = [...document.querySelectorAll(".class-tabs .class-tab")];
+    const TEST_CLASS_KEY = "anoda-admin-test-selected-class";
+    const TEST_SESSION_KEY = "anoda-admin-test-session-filter";
+    const TEST_TERM_KEY = "anoda-admin-test-term-filter";
+    let tests = [];
+    let selectedClass = localStorage.getItem(TEST_CLASS_KEY) || "JSS1";
+
+    const savedSession = localStorage.getItem(TEST_SESSION_KEY);
+    if (savedSession && [...sessionFilter.options].some((option) => option.value === savedSession)) {
+      sessionFilter.value = savedSession;
+    }
+    const savedTerm = localStorage.getItem(TEST_TERM_KEY);
+    if (savedTerm && [...termFilter.options].some((option) => option.value === savedTerm)) {
+      termFilter.value = savedTerm;
+    }
+
+    function renderTests() {
+      const session = sessionFilter.value;
+      const term = termFilter.value;
+      const query = search.value.trim().toLocaleLowerCase();
+      const visibleTests = tests.filter((test) => {
+        const testTerm = String(test.term || "").split("_")[0].toLocaleLowerCase();
+        const searchable = `${test.subject} test ${test.testNumber} ${test.className}`.toLocaleLowerCase();
+        return test.className === selectedClass &&
+          (session === "all" || test.academicSession === session) &&
+          (term === "all" || testTerm === term) &&
+          searchable.includes(query);
+      });
+      list.replaceChildren();
+      visibleTests.forEach((test) => {
+        const row = document.createElement("article");
+        row.className = "exam-row periodic-test-row";
+        const meta = document.createElement("div");
+        meta.className = "exam-meta";
+        const classPill = document.createElement("span");
+        classPill.className = "pill class-pill";
+        classPill.textContent = test.className;
+        const details = document.createElement("span");
+        const title = document.createElement("span");
+        title.className = "exam-name";
+        title.textContent = `${test.subject} · Test ${test.testNumber} · ${String(test.term).replace(/_/g, " ")} · ${test.academicSession}`;
+        const small = document.createElement("small");
+        small.className = "exam-file";
+        small.textContent = `${test.maximumMarks} marks · ${test.duration} minutes`;
+        details.append(title, small);
+        meta.append(classPill, details);
+        row.appendChild(meta);
+
+        if (test.lifecycleStatus === "submitted_for_review") {
+          const approve = document.createElement("button");
+          approve.type = "button";
+          approve.className = "button button-primary button-small";
+          approve.textContent = "Approve";
+          approve.addEventListener("click", () => updateTest(test, "approve"));
+          row.appendChild(approve);
+        } else {
+          const toggleLabel = document.createElement("label");
+          toggleLabel.className = "switch periodic-test-toggle";
+          toggleLabel.title = `${test.isActive ? "Deactivate" : "Activate"} ${test.subject} Test ${test.testNumber}`;
+          const toggle = document.createElement("input");
+          toggle.type = "checkbox";
+          toggle.className = "periodic-test-toggle-input";
+          toggle.checked = Boolean(test.isActive);
+          toggle.setAttribute("aria-label", `${test.isActive ? "Deactivate" : "Activate"} ${test.subject} Test ${test.testNumber}`);
+          toggle.addEventListener("change", () => updateTest(test, toggle.checked ? "activate" : "deactivate", toggle));
+          const track = document.createElement("span");
+          track.className = "switch-track";
+          toggleLabel.append(toggle, track);
+          row.appendChild(toggleLabel);
+          const status = document.createElement("span");
+          status.className = "pill lifecycle-pill";
+          status.textContent = test.isActive ? "active" : String(test.lifecycleStatus).replace(/_/g, " ");
+          row.appendChild(status);
+        }
+        list.appendChild(row);
+      });
+      empty.hidden = visibleTests.length > 0;
+      document.getElementById("periodicTestFilterMessage").textContent =
+        `Showing ${visibleTests.length} test${visibleTests.length === 1 ? "" : "s"} for ${selectedClass}, ` +
+        `${session === "all" ? "all sessions" : session}, ${term === "all" ? "all terms" : `${term} term`}.`;
+    }
+
+    async function updateTest(test, action, toggle) {
+      if (toggle) toggle.disabled = true;
+      message.className = "toast periodic-test-message";
+      message.textContent = "Updating periodic test status…";
+      try {
+        const response = await fetch(`/admin/api/periodic-tests/${encodeURIComponent(test.paperId)}/status`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action })
+        });
+        const result = await response.json();
+        if (!response.ok || !result.success) throw new Error(result.message || "Periodic test could not be updated.");
+        await loadTests();
+        message.textContent = action === "approve" ? "Periodic test approved." :
+          action === "activate" ? "Periodic test is now active." : "Periodic test is now inactive.";
+      } catch (error) {
+        if (toggle) {
+          toggle.checked = action !== "activate";
+          toggle.disabled = false;
+        }
+        message.className = "toast error periodic-test-message";
+        message.textContent = error.message || "Periodic test could not be updated.";
+      }
+    }
+
+    async function loadTests() {
+      try {
+        const response = await fetch("/admin/api/periodic-tests");
+        const result = await response.json();
+        if (!response.ok || !result.success || !Array.isArray(result.tests)) {
+          throw new Error(result.message || "Periodic tests could not be loaded.");
+        }
+        tests = result.tests;
+        document.getElementById("periodicTestCount").textContent = String(tests.length);
+        document.getElementById("activePeriodicTestCount").textContent =
+          String(tests.filter((test) => test.isActive).length);
+        renderTests();
+      } catch (error) {
+        list.replaceChildren();
+        const errorMessage = document.createElement("p");
+        errorMessage.className = "empty-state";
+        errorMessage.textContent = error.message || "Periodic tests could not be loaded.";
+        list.appendChild(errorMessage);
+      }
+    }
+
+    classTabs.forEach((tab) => {
+      tab.setAttribute("aria-pressed", String(tab.dataset.class === selectedClass));
+      tab.addEventListener("click", () => {
+        selectedClass = tab.dataset.class;
+        localStorage.setItem(TEST_CLASS_KEY, selectedClass);
+        classTabs.forEach((item) => item.setAttribute("aria-pressed", String(item === tab)));
+        renderTests();
+      });
+    });
+    sessionFilter.addEventListener("change", () => {
+      localStorage.setItem(TEST_SESSION_KEY, sessionFilter.value);
+      renderTests();
+    });
+    termFilter.addEventListener("change", () => {
+      localStorage.setItem(TEST_TERM_KEY, termFilter.value);
+      renderTests();
+    });
+    search.addEventListener("input", renderTests);
+    loadTests();
+  </script>
+</body>
+</html>

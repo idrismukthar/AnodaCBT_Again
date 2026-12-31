@@ -1,238 +1,176 @@
-# Periodic Test Setter — Implementation Plan
 
-**Project:** AnodaCBT (The Leaders Memorial Private School)  
-**Repository:** https://github.com/idrismukthar/AnodaCBT_Again  
-**Status:** Planning only — do not implement until this plan has been reviewed and approved.
+# Periodic Test Maker
 
-## 1. Goal
+The periodic-test workflow reuses the examination question editor and timed CBT player, while keeping test papers separate from examination papers. Each test is identified by academic session, term, class, subject, and a positive test number. A periodic test is limited to 40 marks, must be approved and activated by a superadmin, and can be taken once per student. In Results, scores from all periodic tests for the same student, class, subject, academic session, and term are summed into CA (40 marks). Each test's contribution is limited to that paper's maximum marks, and the combined CA is capped at 40; CA is included in the examination table and exports.
 
-Add a complete Periodic Test workflow alongside the existing examination workflow. Staff should be able to create, save, publish and manage multiple periodic tests for a class and subject during the same academic session and term. Students should take those tests through a dedicated student-facing route:
+## Ideas for a future iteration
 
-- Examination student experience: keep the existing route and behaviour unchanged.
-- Periodic test student experience: `/periodic-test`.
-- Periodic test setter: `/periodic-test/setter` (staff-only).
+- Add written-response questions and a teacher-marking queue. The current setter and automatic marking workflow are for four-option multiple-choice questions.
+- Add optional opening and closing times, plus per-test attempt limits, so tests can be scheduled in advance.
+- Show an optional per-test breakdown alongside the cumulative CA score.
+- Add test-paper versioning and an explicit archive action, preserving the original questions and audit trail for existing results.
+- Add a preview-as-student step before approval, including a check that the configured question count and maximum marks match the intended test.
 
-Periodic tests must be treated as a distinct assessment type throughout the application. Do not implement them as ordinary examination papers with a different label only.
+These are suggestions only; they are not part of the current implementation.
 
-## 2. Existing project features to preserve
+---
 
-The current repository is a Node.js + Express + EJS + SQLite LAN-based CBT application. The existing new examination setter at `/setter` includes:
+# Student Registration, Lifecycle, Promotion, and Academic Sessions
 
-- Manual question entry, including optional question images.
-- JSON template download and JSON/ZIP import preview.
-- Excel template download and Excel/ZIP import preview.
-- Question validation and paper preview.
-- Question count per student.
-- Optional question shuffling and option shuffling.
-- Draft saving, draft revisions and draft collaboration/access checks.
-- Publication and the existing staff/superadmin approval behaviour.
+## Status and safety boundary
 
-The periodic test setter should reuse these capabilities and their existing validation wherever possible. Do not remove, regress, or silently change the examination setter. Do not reintroduce the retired legacy setter.
+This section is an implementation plan only. No student-management routes, database migrations, student-data imports, session transitions, promotions, withdrawals, or graduations have been implemented or executed as part of this inspection. The supplied legacy EJS templates were read as references and were not modified.
 
-## 3. Admin navigation
+The application currently contains student and academic-result data. Before any migration is run against a persistent application database, the migration design and a verified backup must be reviewed and explicitly approved. Any real student promotion, withdrawal, graduation, or bulk import must also require an explicit administrator preview and confirmation.
 
-Update the staff/admin sidebar navigation:
+## Existing architecture findings
 
-1. Rename the existing **Question Setter** link to **Examination Question Setter**, keeping its current destination `/setter`.
-2. Add a separate **Periodic Test Setter** link beneath it, pointing to `/periodic-test/setter`.
-3. Both entries should use the same staff authentication and role permissions as the current setter. Do not expose setter routes to students.
-4. Make the active navigation state clear on each setter page. Preserve the existing responsive sidebar and theme behaviour.
+### Student identity, registration, and login
 
-The examination setter page heading and browser title should also say **Examination Question Setter** rather than the generic “New Question Setter”.
+- The application uses SQLite through `database/connection.js`; foreign-key enforcement is enabled on its primary connection.
+- The base schema in `database/schema.js` declares `students` with `admission_no` as its primary key and stores `class`, `surname`, and JSON `subjects` on the same row.
+- The inspected local `data/school.db` has 50 student rows and the columns `admission_no`, `class`, `surname`, `m_name`, `l_name`, `url`, and `subjects`. The extra profile columns are present in that database even though they are not in the current base-schema declaration.
+- Student login in `routes/student.routes.js` currently validates admission number, uppercase surname, and class. A class change therefore affects the current login check even though the admission number is the persistent key.
+- No direct student registration or student-directory routes were found in the current application. Existing registration is provided by root-level class workbooks and the command-line `importer.js`.
+- The existing importer validates workbook classes and admission-number duplicates, provides a preview, takes and verifies a database backup, requires interactive confirmation, and uses a transaction. However, applying the import deletes existing student rows for the selected classes (or all rows for a full import) before inserting workbook rows. It must not be used as the new permanent-record update mechanism without redesign.
+- The database has no enrollment-history table, lifecycle-status table, or persisted academic-session/term tables. No attendance table or attendance module was found in the application schema or inspected local database.
 
-## 4. Periodic Test Setter workflow
+### Academic records and session behavior
 
-Create a separate setter page and route, but reuse shared UI and server-side question-setting logic rather than copying a large amount of code.
+- The inspected local database has 74 results, 74 completed-exam records, 20 examination-paper rows, and 32 active-exam rows. Result rows retain admission number, class, subject, paper term, paper ID, and score, but do not have a student foreign key or a dedicated academic-session column.
+- Examination and periodic-test papers are modeled separately in application code. The examination paper schema includes academic session, term, class, and subject. The source schema defines `periodic_test_papers`, but that table was absent from the inspected local database; reconcile the local database/version before designing any live migration or assessment backfill.
+- Results and completed submissions are associated by admission-number text and paper ID, rather than foreign keys to a permanent student identity or enrollment. Existing result class and paper references are useful historical evidence, but must not be rewritten during promotion.
+- `getCurrentAcademicSession()` derives the session from the machine calendar year; `getAcademicSessions()` generates a range from a hard-coded start year. Session advancement is not persisted and the calendar changing can change the selected session.
+- Terms are stored on paper records, but there is no persisted term lifecycle enforcing start/conclusion order, and no session transition/promotion workflow.
+- No current attendance schema or data source was identified. The reference `session-detail.ejs` displays attendance-derived school days, but there is no matching attendance backend in this application.
 
-The workflow should follow the examination setter's existing stages:
+### Authorization and dashboard integration
 
-1. **Questions** — manual entry, JSON import, Excel import, image support and question preview.
-2. **Configure** — academic session, term, class, subject, periodic test number/name, duration, total marks, questions per student and shuffle settings.
-3. **Preview** — show the complete paper configuration and questions before saving/publishing.
+- `middleware/staff-auth.js` centralizes staff authentication and provides `requireStaff`, `requireStaffPage`, `requireSuperadmin`, and `requireSuperadminPage`. Only the superadmin check is explicitly distinguished by the current middleware; the student-management permission set for ordinary staff is not yet defined.
+- `views/partials/admin_header.ejs` builds the existing admin navigation. Superadmin-only navigation is rendered separately from staff question-bank/setter navigation.
+- New student-management pages and mutations should use the existing middleware and a clearly defined student-management capability. Do not widen staff access or rely only on hiding navigation links.
 
-Required academic fields:
+### Reference templates reviewed
 
-- Academic session.
-- Term.
-- Class.
-- Subject.
-- Periodic test identifier/number, such as Test 1, Test 2 or Test 3.
+- `register-student.ejs` demonstrates a structured profile form, admission-number uniqueness feedback, class and subject selection, edit mode, duplicate warnings, image input, and browser draft recovery. It also collects fields such as NIN, LASSRA, date of birth, phone, address, state/LGA, and extracurricular interests; these are reference-only fields and must not be copied into the database without an agreed data-minimization decision.
+- `session-detail.ejs` demonstrates three sequential term cards, term status indicators, a roster grouped by class, repeat/promotion indicators, and review/override controls. Its `/superadmin/...` form endpoints are not implemented in the current application.
+- `sessions.ejs` demonstrates a session directory, session workspaces, archival controls, and a manual `YYYY/YYYY` session-creation form. Its session routes are not implemented in the current application. The reference hard-codes a 2025/2026 preset, which conflicts with the requested initial session 2026/2027 and must not be copied.
+- Reuse the useful interaction patterns (directory, grouped roster, visible lifecycle status, three-term sequence, and reviewable transitions), not the legacy route assumptions, database model, or unsupported fields.
 
-A class/subject may have multiple periodic tests in the same session and term. Do not overwrite an earlier test when another is created. Give each published test a stable, unique paper/assessment ID. Prevent duplicate test identifiers for the same session + term + class + subject, but allow the same test number for a different class, subject, term or session.
+## Proposed architecture
 
-Do not hard-code a maximum of three tests. Two or three may be typical, but the data model should allow the school to create another test if needed.
+### Permanent student identity and session enrollment
 
-### Marks rule — mandatory
+1. Keep `students.admission_no` as the permanent student identity and never change it during class movement. Preserve the existing `students` table and its legacy columns for compatibility with the CBT routes while migrating consumers gradually.
+2. Introduce an `academic_sessions` table with a unique normalized session name, explicit status (`planned`, `active`, `concluded`, or `archived`), and created/activated/concluded audit metadata. Session names should be generated as consecutive years (for example, `2026/2027` then `2027/2028`), not inferred as the active session from today's date.
+3. Introduce a `student_enrollments` table keyed by student and academic session, recording that session's class, enrollment status, effective/closing dates, and creation source. Preserve existing class assignments as the compatibility projection used by current CBT features during a staged rollout; enrollment mutations should update both representations in one transaction until all affected routes have been migrated to the enrollment source of truth.
+4. Record lifecycle changes in an append-only student status/audit history. Current status should distinguish at least active, withdrawn, and graduated. Withdrawal closes the current enrollment and disables active student access without deleting the student or any academic record. Graduation likewise closes enrollment and preserves the permanent account and history.
+5. Add uniqueness and validation for normalized admission numbers. Existing identifiers must remain unchanged; duplicate or ambiguous legacy records must be reported for review rather than silently merged.
+6. Preserve result rows and their historical class/paper data. Add the new student/enrollment relationships without rewriting result IDs or deleting legacy rows. Any later result foreign-key backfill must be proven unambiguous in a dry run first.
 
-- The maximum total mark for a periodic test is **40**.
-- The setter must reject any value greater than 40.
-- Enforce this in both the browser UI and server-side publication/configuration validation. Client-side validation alone is insufficient.
-- The maximum must be checked again when a paper is loaded or activated, so a malformed/imported record cannot bypass the rule.
-- Preserve the existing examination setter's current marks behaviour and limit; do not lower examination marks to 40.
-- Reuse the current question-mark allocation and rounding rules where suitable, and ensure the sum of question marks equals the configured periodic-test maximum.
+### Academic session and term lifecycle
 
-All existing question input methods and supported question fields should behave the same way as in the examination setter. Do not add unrelated question metadata or remove existing supported fields.
+1. Add `academic_terms`, linked to an academic session, with the three required terms, an explicit status, and optional calendar fields. Enforce one active term per session and sequential start/conclusion in the service layer and transaction boundaries.
+2. The superadmin starts and concludes each term explicitly. Date changes alone must not activate a session or term.
+3. Concluding the third term makes the next consecutive session available as a planned session; it does not automatically make that session active or alter student enrollments.
+4. Keep old sessions and terms read-only after conclusion except for explicitly authorized administrative corrections. Any reopening must be audited and must not erase the conclusion or transition history.
 
-## 5. Data model and migrations
+### Promotion and transition safety
 
-The existing schema has important constraints that need to be addressed before implementation:
+1. Add configurable class progression rules, initially defaulting to `JSS1 → JSS2 → JSS3 → SSS1 → SSS2 → SSS3 → Graduated`. New entrants may be registered directly into any approved intake class, including JSS1 and SSS1, without pretending that they were enrolled in earlier classes.
+2. Exclude withdrawn/graduated students from promotion. Flag incomplete profiles, invalid class/status combinations, missing subject compatibility, duplicate enrollments, or other conflicts for manual review.
+3. After Third Term is concluded, generate a promotion preview only. Show counts by destination class, SS3 graduation count, withdrawn exclusions, exceptions, and the proposed next session.
+4. Require a second explicit superadmin confirmation. Store a transition record with source/target sessions, preview summary, actor, timestamps, and a unique idempotency constraint.
+5. Apply the confirmed transition in one `BEGIN IMMEDIATE` transaction: create the next session as planned, close old enrollments, insert next-session enrollments for eligible students, mark SS3 graduates, and update the compatibility class/status fields. Roll back the complete transition on any failure. A repeated request must return the existing transition result rather than promote twice.
 
-- `exam_papers` currently has a uniqueness constraint on academic session, term, class and subject. That prevents multiple papers for one class/subject/term.
-- `active_exams` is keyed by subject and class and is designed around the current examination flow.
-- Results and attempts currently refer to paper IDs, while result records do not yet have a first-class assessment type.
+### Direct student registration and directory
 
-The implementation must introduce an explicit assessment identity. Recommended logical fields:
+1. Add a dedicated Student Registration navigation entry and a role-protected student directory with search, class/session filters, profile/status views, and active/withdrawn/graduated views.
+2. Build direct create/edit/profile flows using the permanent admission number, names and the currently supported class/subject fields. Validate required values server-side, check subject eligibility against `subject_catalog`, enforce unique IDs, and rely on SQLite constraints as well as friendly UI validation.
+3. Register a student identity once and create an enrollment for the selected active/planned session. Allow a new student to enter any valid school class; JSS1 is a normal new-intake path each session, not a reason to recreate returning student identities.
+4. Keep the existing student authentication contract during the first implementation phase unless a separate authentication change is approved. Review the current admission-number/surname/class login interaction with promotion before changing how credentials are issued.
+5. Use a single application service for registration, profile edits, withdrawal, enrollment, and promotion so validation, audit, compatibility writes, and transactions stay consistent.
+6. Identify the exact ordinary-staff permission model before exposing writes. Superadmin access remains restricted; staff access is granted only to roles explicitly assigned student-management capability.
+7. Treat sensitive fields in the reference template (NIN, LASSRA, date of birth, address, contact details, and photos) as opt-in scope requiring a documented purpose, validation, access rules, and retention policy. Do not store them merely because they appear in the reference.
 
-- `assessment_type`: `examination` or `periodic_test`.
-- `periodic_test_number` (or a stable test identifier) for periodic tests; null for examinations.
-- Keep the existing globally unique paper ID.
-- Carry assessment type and test identity through paper metadata, attempt snapshots, completion tracking and result records.
+### Existing student and workbook migration
 
-The coding agent must inspect all foreign keys, indexes, queries, caches and paper persistence services before selecting the physical migration approach. The migration must remove or replace the current uniqueness restriction in a safe way. Do not simply add columns while leaving the old uniqueness constraint in place, because that would still prevent Test 1, Test 2 and Test 3 from coexisting.
+1. Reconcile the live/development database schema with the checked-in base schema first, especially the absent `periodic_test_papers` table and legacy student columns. Record schema version and integrity without reading or exporting unnecessary personal values.
+2. Create and verify a full application backup using the existing `node scripts/backup-database.js` workflow (including a private backup-encryption key when `.env` is included). Work on a separate database copy for all backfill trials.
+3. Produce a read-only migration report from the current database and all six class workbooks. Match on normalized admission number; do not auto-merge on surname/name alone. List exact duplicates, conflicting classes/names, blank identifiers, and workbook-only records.
+4. Preserve every existing student row and student-linked result during import. Replace the current delete-and-reinsert behavior with an idempotent, previewed upsert/merge process; do not import withdrawn/graduated status or infer a historical promotion without evidence.
+5. Backfill one current enrollment per existing student only after the superadmin confirms which session represents the current roster. Treat older session/class history as unknown unless a paper/session link proves it. Do not claim that result class alone proves a historical enrollment.
+6. Keep the workbook importer available as a controlled migration/import utility. Do not remove it, run it against the live database, or permit destructive replacement once permanent student identities are in use.
+7. Resolve conflicting or ambiguous records manually and record the disposition. Re-run the preview against an unchanged source fingerprint before any approved import.
 
-Prefer a carefully tested additive migration or a safe SQLite table rebuild that preserves all existing examination papers, attempts, results, draft history and relationships. Take a verified backup before any table rebuild. Do not delete, rename destructively, or regenerate existing school data. Migrations must be idempotent and safe to run on an existing installation.
+## Implementation stages and approval gates
 
-### Active periodic tests
+### Stage 0 — Plan review and requirements confirmation
 
-Do not force periodic tests into the current `active_exams` subject/class primary key. Introduce a periodic-test activation model or a well-designed shared activation model that identifies the exact periodic-test paper by its unique paper ID. It must allow multiple periodic test papers to exist independently and be activated/deactivated without replacing the examination paper or another periodic test record.
+- Confirm this plan before implementation.
+- Confirm which student profile fields are required; exclude sensitive legacy-reference fields unless expressly approved.
+- Confirm which staff roles receive student read/create/edit/withdraw permissions.
+- Confirm whether new JSS1 and other intake-class entrants are enrolled in the already-active session or may be registered for the next planned session.
+- Confirm the current-roster session for the existing 50 local student records and the authoritative source of older enrollment/attendance history.
 
-The student experience must never receive an unapproved, inactive, wrong-class, wrong-subject or wrong-term paper. Preserve the current paper approval rules for staff and superadmin.
+### Stage 1 — Isolated schema and migration prototype
 
-## 6. Student-facing periodic test experience
-
-Create a dedicated entry page at:
-
-`http://localhost:3000/periodic-test`
-
-This is the student-facing periodic test area, not the staff setter. It should:
-
-- Use the existing student authentication/session and student identity. Do not create a separate student account system.
-- Identify the logged-in student's class and eligible subjects using the same trusted server-side checks as the examination flow.
-- Display only periodic tests that are available to that student, with clear subject and test number/name.
-- Allow the student to start the selected active periodic test.
-- Keep periodic-test attempt state separate from examination attempt state.
-- Use the same proven question rendering, navigation, answer saving, timer, resume/recovery and submission behaviour as the examination experience wherever appropriate.
-- Show a clear message if no periodic test is available, a test is not active, the student has already submitted it, or the paper is unavailable.
-- Prevent a student from changing the URL or request payload to access another class's paper or another student's attempt.
-- Preserve the existing examination landing page and exam routes.
-
-Use a dedicated launch route such as `/periodic-test/start/:paperId` (or an equivalent route chosen after inspecting the current route design). The server must resolve the paper ID and verify its assessment type, active state, approval state, class, subject and student eligibility. Never trust assessment type, class or subject supplied only by the browser.
-
-## 7. Results integration
-
-Periodic-test marks must be saved as a **Test** assessment result. They must not be written into or displayed as MCQ or Theory marks, and must not overwrite the student's examination result.
-
-Update the results pipeline end-to-end:
-
-- Persist `assessment_type = periodic_test` and the periodic test identity with the result.
-- Keep the raw score and maximum marks (up to 40) for that particular test.
-- Keep the result linked to the exact periodic-test paper ID.
-- Ensure one student's submission for Test 1 cannot overwrite their result for Test 2 or their examination result.
-- Preserve the existing signed scorecard/audit integrity behaviour, including assessment identity in the signed metadata where appropriate.
-- Update admin results queries and UI so the superadmin can select/view periodic-test results separately from examination results.
-- Provide a clear **Test** category/section in the results interface, with a way to distinguish Test 1, Test 2, etc. for the selected session, term, class and subject.
-- Ensure absent/not-yet-submitted students are distinguishable from students who scored zero.
-- Update exports and report queries so periodic-test results are labelled as Test and do not get mixed into MCQ/Theory or examination marks.
-
-Before implementation, inspect how `REPORT_RESULTS_FOR_PAPER_QUERY`, report-card mark calculations and result exports currently map scores to report categories. If the report-card database has a dedicated Test field, map periodic-test marks to that field. If it does not, propose the smallest compatible change and document it before changing report-card calculations. Do not silently alter existing MCQ, Theory or examination aggregation.
-
-## 8. Shared code and architecture
-
-Avoid maintaining two diverging copies of the same question setter and exam-taking logic. Extract or extend shared components/services where this can be done without destabilising the existing examination flow.
-
-At minimum, review these integration points:
-
-- `routes/new-setter.routes.js`
-- `views/new-setter.ejs`
-- `public/scripts/new-setter.js`
-- `public/styles/new-setter.css`
-- `views/partials/admin_header.ejs`
-- `database/schema.js` and `database/migrations.js`
-- `services/exam-paper.service.js`
-- `routes/exam-start.routes.js` and the student dashboard/landing routes
-- `routes/admin-results.routes.js`
-- `views/admin_results.ejs`
-- `server.js` result finalisation and route registration
-- Result/report query definitions, scorecard signing and export code
-- Existing setter, exam-attempt, result, migration and permission tests
-
-Use the existing async database helpers and transaction conventions. Keep writes atomic: publishing a paper, saving its question rules and creating its activation record should not leave a partially published paper if one step fails. Ensure concurrent staff saves/publications cannot silently overwrite another test.
-
-## 9. Security and permissions
-
-- Reuse existing staff authentication and draft access checks.
-- Apply the same teacher/superadmin access rules as the current examination setter unless the current code explicitly requires a stricter permission.
-- Students must never be able to access setter, draft, import or publication APIs.
-- Validate every paper/test ID and academic field on the server.
-- Do not trust marks, question IDs, correct answers, paper type or student identity submitted by the client.
-- Keep correct answers server-side during the student attempt.
-- Keep audit events and result integrity protections.
-- Preserve the LAN-only deployment model; the feature must work without depending on external services.
-
-## 10. Testing requirements
-
-Add automated tests before declaring the feature complete.
-
-### Setter tests
-- Staff can open the periodic test setter; unauthenticated users and students cannot.
-- The examination setter remains available and unchanged.
-- Manual, JSON and Excel question workflows work in the periodic test setter.
-- A test can be saved as a draft, reopened and published.
-- Test 1 and Test 2 can both be created for the same session/term/class/subject.
-- A duplicate test number for the same context is rejected with a clear message.
-- The same test number can be used in a different class, subject, term or session.
-- Marks of 40 are accepted; marks above 40 are rejected by the server even if client validation is bypassed.
-- Invalid questions, question counts and mark allocations are rejected.
-
-### Student tests
-- `/periodic-test` uses the existing student session and only lists eligible active tests.
-- Students cannot open another class's or another student's paper/attempt.
-- Periodic test attempts are separate from examination attempts.
-- Resume, timer expiry, submission and duplicate-submission prevention work.
-- A submitted Test 1 does not block Test 2.
-
-### Results and regression tests
-- A periodic-test score appears under **Test**, not MCQ, Theory or Examination.
-- Test 1 and Test 2 results remain distinct.
-- Periodic-test results do not overwrite examination results.
-- Result maximum marks never exceed 40.
-- Existing examination scoring, results, scorecard verification, exports and report-card behaviour remain unchanged.
-- Existing databases migrate without losing papers, results, drafts, attempts or audit data.
-- Run the complete existing test suite and add relevant concurrent-publication/attempt tests.
-
-## 11. Implementation order
-
-1. **Read-only audit:** trace the complete examination setter → paper storage → activation → student attempt → result finalisation → admin results/report-card pipeline. Identify all constraints and query dependencies.
-2. **Migration design:** document the exact schema changes and backup/rollback strategy. Do not run destructive migrations.
-3. **Assessment identity:** implement assessment type and periodic-test identity in a backwards-compatible way.
-4. **Setter:** add the separate periodic-test setter, navigation and server-side 40-mark validation.
-5. **Publication and activation:** support multiple independently identified periodic-test papers.
-6. **Student route:** add `/periodic-test` and the dedicated start flow, reusing safe exam-taking components.
-7. **Results:** store and display periodic-test scores in the Test category, including exports and integrity checks.
-8. **Automated tests:** add the new tests and run the full suite.
-9. **Manual LAN verification:** test on the Windows host and multiple student devices on the school LAN. Check simultaneous starts/submissions and ensure the normal examination flow still works.
-10. **Delivery report:** list files changed, migrations, tests run, results, known limitations and any action requiring owner approval.
-
-## 12. Acceptance criteria
-
-The feature is complete only when all of the following are true:
-
-- The sidebar shows **Examination Question Setter** and **Periodic Test Setter** as separate entries.
-- Staff can create multiple periodic tests for the same class/subject/session/term without overwriting one another.
-- The periodic test maximum is 40 marks and cannot be bypassed through direct API requests.
-- Students access periodic tests through `/periodic-test`, while the normal examination experience remains intact.
-- Each test has its own activation state, paper ID, attempt and result.
-- Periodic-test marks appear under **Test**, never MCQ or Theory.
-- Existing examination papers, attempts, results and report-card calculations are preserved.
-- Automated tests pass and the feature has been checked on the intended Windows/LAN environment.
-
-## 13. Agent operating instructions
-
-This document is a specification, not permission to immediately rewrite the application or alter live school data.
-
-The coding agent must:
-- First report its read-only findings and proposed file/migration changes.
-- Ask for approval before database migrations, bulk data changes, deleting/renaming files, changing authentication, or altering the existing examination workflow.
-- Make small, reviewable changes and run targeted tests after each stage.
-- Never use real student records in test fixtures or logs.
-- Never claim a feature is complete unless the relevant tests and manual checks have actually been run.
+- Add only additive tables/indexes in an idempotent migration, exercised against an isolated copy and SQLite fixture tests.
+- Create dry-run backfills and conflict reports; do not point at or modify the persistent school database.
+- Review rollback behavior and verify that result IDs, result rows, answer evidence, and completed submissions remain unchanged.
+- Obtain explicit approval before applying any migration to a persistent database.
+
+### Stage 2 — Student directory and registration
+
+- Implement protected directory/profile/create/edit routes and the new navigation.
+- Add server-side validation, duplicate handling, audit events, and regression tests.
+- Keep current Excel import available but eliminate row replacement as the normal registration/update path.
+
+### Stage 3 — Withdrawal and historical records
+
+- Add reversible-with-audit withdrawal and graduated status management; no hard-delete workflow.
+- Verify withdrawn students disappear from current active populations while their old results remain queryable by student identity and historical class.
+
+### Stage 4 — Persisted terms, sessions, and transition preview
+
+- Add superadmin session/term controls with explicit start/conclude and sequential state enforcement.
+- Build the read-only promotion preview and exception review before enabling transition writes.
+- Obtain explicit approval of the preview and promotion rules before enabling actual promotion/graduation writes.
+
+### Stage 5 — Confirmed promotion and session activation
+
+- Enable transactionally applied, idempotent transitions only after the preview has been validated.
+- Require separate confirmation before activating the next session; never advance solely because a date changed.
+- Test repeated requests, concurrent confirmation attempts, rollback, and the SS3/withdrawn cases against fixtures.
+
+### Stage 6 — Controlled migration and rollout
+
+- Run the workbook/database migration against a verified copy, compare row counts and identity/result relationships, and publish unresolved conflicts.
+- Obtain explicit approval before running the migration against the persistent school database.
+- Preserve the backup and rollback instructions until post-migration integrity and user acceptance checks pass.
+
+## Testing and acceptance strategy
+
+- Database tests: constraints, case-normalized unique admission numbers, foreign keys, additive/idempotent migrations, rollback, and preservation of existing rows.
+- Registration tests: valid direct creation, duplicate rejection, invalid subject/class rejection, correct role enforcement, and profile edits that do not alter identity.
+- Enrollment tests: same admission number across sessions, history retains old class, new intake allowed in JSS1 or SSS1, and no duplicate enrollment per session.
+- Lifecycle tests: withdrawal closes enrollment and preserves results; withdrawn and graduated identities are excluded from active rosters and promotion.
+- Promotion tests: each configured class transition, SS3 graduation, manual-review exceptions, subject compatibility, preview counts, required confirmation, idempotency, and atomic rollback.
+- Session tests: explicit session creation/activation, exactly three ordered terms, sequential term lifecycle, no calendar-triggered activation, and historical session read access.
+- Migration tests: duplicate/conflicting workbook rows, exact admission-number matching, unmatched records, source fingerprint changes, preservation of result/completion rows, verified backup, and restoration from a test copy.
+- Regression tests: existing login, exam, periodic-test, results/export, subject, and student-importer behavior remains compatible.
+- Security tests: unauthenticated access denied, only authorized staff roles can mutate student/session records, superadmin-only transition controls, same-origin protection for mutations, and audit attribution.
+- Attendance acceptance remains blocked pending identification of an actual existing attendance data source/module; none was found in the inspected application schema or local database.
+
+## Risks and rollback
+
+- The current importer can replace student rows. Do not run it during or after the identity migration until its behavior has been changed and reviewed.
+- Existing result/enrollment history is not protected by student foreign keys, and historical session assignment may be ambiguous. Never fabricate history or merge by name alone.
+- The checked-in schema and inspected local database differ. Reconcile schema versions and backups before applying any migration.
+- Promotion touches many student rows. Use a preview, immutable transition record, idempotency constraint, one database transaction, and a verified backup.
+- Student profile data may include sensitive identifiers and photos. Collect only approved fields and restrict access by role.
+- Roll back by restoring the verified pre-migration database snapshot if a persistent migration fails; do not attempt an improvised reverse migration that could discard new student activity.
+
+## Approval requested before implementation
+
+Please review this plan and confirm whether to begin Stage 1 using only an isolated test database. No live migration, student import, promotion, graduation, or withdrawal will be run without separate explicit approval.

@@ -213,6 +213,78 @@ test("student heartbeat records an interruption once and records reconnection", 
   ]);
 });
 
+test("student rescue identifies examination papers and numbered periodic tests", async () => {
+  const db = new sqlite3.Database(":memory:");
+  const handlers = new Map();
+  const app = {
+    get(route, ...middleware) {
+      handlers.set(`GET ${route}`, middleware[middleware.length - 1]);
+    },
+    post(route, ...middleware) {
+      handlers.set(`POST ${route}`, middleware[middleware.length - 1]);
+    },
+  };
+  const run = (sql, params = []) => new Promise((resolve, reject) => {
+    db.run(sql, params, (error) => error ? reject(error) : resolve());
+  });
+  try {
+    await run("CREATE TABLE students (admission_no TEXT, surname TEXT, class TEXT)");
+    await run(`CREATE TABLE completed_exams (
+      admission_no TEXT, subject TEXT, class TEXT, paper_id TEXT
+    )`);
+    await run(`CREATE TABLE results (
+      admission_no TEXT, subject TEXT, class TEXT, paper_id TEXT, paper_term TEXT, timestamp TEXT
+    )`);
+    await run("CREATE TABLE periodic_test_papers (paper_id TEXT, test_number INTEGER)");
+    await run("INSERT INTO students VALUES ('A-1', 'ABLE', 'SSS1')");
+    await run("INSERT INTO completed_exams VALUES ('A-1', 'Biology', 'SSS1', 'exam-1')");
+    await run("INSERT INTO completed_exams VALUES ('A-1', 'Biology', 'SSS1', 'test-1')");
+    const submittedAt = "2099-12-31 12:00:00";
+    await run(
+      "INSERT INTO results VALUES ('A-1', 'Biology', 'SSS1', 'exam-1', 'First_term', ?)",
+      [submittedAt]
+    );
+    await run(
+      "INSERT INTO results VALUES ('A-1', 'Biology', 'SSS1', 'test-1', 'First_term', ?)",
+      [submittedAt]
+    );
+    await run("INSERT INTO periodic_test_papers VALUES ('test-1', 2)");
+
+    registerAdminMonitoringRoutes({
+      app,
+      db,
+      requireSuperadmin: (_req, _res, next) => next(),
+      requireSuperadminPage: (_req, _res, next) => next(),
+      subjectLevelForClass: () => "SSS",
+      finalizeExamAttempt: async () => null,
+      STUDENT_RESCUE_WINDOW_MS: 86_400_000,
+      LIVE_SESSION_TIMEOUT_MS: 60_000,
+    });
+    let finishResponse;
+    const responseReady = new Promise((resolve) => { finishResponse = resolve; });
+    const response = {
+      statusCode: 200,
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; finishResponse(this); return this; },
+    };
+    await handlers.get("GET /admin/api/submitted-students")({}, response);
+    await responseReady;
+    assert.equal(response.statusCode, 200);
+    assert.equal(response.body.length, 1, JSON.stringify(response.body));
+    assert.deepEqual(
+      response.body[0].finishedExams.map(({ paperType, testNumber, paperId }) =>
+        ({ paperType, testNumber, paperId })
+      ),
+      [
+        { paperType: "examination", testNumber: null, paperId: "exam-1" },
+        { paperType: "periodic_test", testNumber: 2, paperId: "test-1" },
+      ]
+    );
+  } finally {
+    await new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
 test("administrator resets create a dated actor-attributed audit event in the same transaction", async () => {
   const statements = [];
   const handlers = new Map();
@@ -232,6 +304,9 @@ test("administrator resets create a dated actor-attributed audit event in the sa
     finalizeExamAttempt: async () => null,
     STUDENT_RESCUE_WINDOW_MS: 86_400_000,
     LIVE_SESSION_TIMEOUT_MS: 60_000,
+    getDb: async (sql) => sql.includes("FROM completed_exams")
+      ? { paper_id: "paper-1" }
+      : null,
     allDb: async (sql) => sql.includes("FROM exam_attempts")
       ? [{ paper_id: "paper-1" }]
       : [],
@@ -246,7 +321,7 @@ test("administrator resets create a dated actor-attributed audit event in the sa
     json(body) { this.body = body; return this; },
   };
   await handlers.get("POST /admin/reset-student")({
-    body: { admission_no: "A-1", subject: "Mathematics", class: "JSS1" },
+    body: { admission_no: "A-1", subject: "Mathematics", class: "JSS1", paper_id: "paper-1" },
     session: { teacher: { id: 8, role: "superadmin", full_name: "Admin Two" } },
   }, response);
   const event = statements.find(({ sql }) => sql.includes("'admin_attempt_reset'"));
@@ -257,5 +332,12 @@ test("administrator resets create a dated actor-attributed audit event in the sa
   assert.equal(event.params[6], "superadmin");
   assert.equal(event.params[7], 8);
   assert.equal(event.params[8], "Admin Two");
+  const scopedDeletes = statements.filter(({ sql }) => sql.includes("DELETE FROM"));
+  assert.ok(scopedDeletes.length >= 4);
+  scopedDeletes.forEach(({ sql, params }) => {
+    assert.match(sql, /paper_id = \?/);
+    assert.equal(params[3], "paper-1");
+    assert.equal(params[4], "paper-1");
+  });
   assert.equal(response.body.success, true);
 });

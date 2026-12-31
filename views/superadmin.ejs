@@ -51,7 +51,10 @@
     </section>
 
     <section class="card">
-      <h2 class="section-title">Live Exam Management</h2>
+      <div class="exam-management-heading">
+        <h2 class="section-title">Live Exam Management</h2>
+        <a class="button button-primary button-small" href="/admin/periodic-tests">Live Test Management</a>
+      </div>
       <p class="field-label">Choose a class</p>
       <div class="class-tabs" role="group" aria-label="Filter examination papers by class">
         <% ["JSS1", "JSS2", "JSS3", "SSS1", "SSS2", "SSS3"].forEach((className, index) => { %>
@@ -121,7 +124,15 @@
 
   </main>
 
-  <script>
+  <style>
+    .exam-management-heading { display:flex; align-items:center; justify-content:space-between; gap:16px; }
+    .exam-management-heading .section-title { margin:0; }
+    @media (max-width:520px) {
+      .exam-management-heading { align-items:flex-start; flex-wrap:wrap; }
+    }
+  </style>
+
+    <script>
     const sessionFilter = document.getElementById("sessionFilter");
     const termFilter = document.getElementById("termFilter");
     const examSearch = document.getElementById("examSearch");
@@ -309,18 +320,27 @@
           student.finishedExams.forEach((exam) => {
             const examRow = document.createElement("div");
             examRow.className = "rescue-exam-row";
+            const paperDetails = document.createElement("span");
+            paperDetails.className = "rescue-paper-details";
+            const paperType = document.createElement("strong");
+            const isPeriodicTest = exam.paperType === "periodic_test";
+            paperType.className = `rescue-paper-type ${isPeriodicTest ? "test" : "exam"}`;
+            paperType.textContent = isPeriodicTest
+              ? `Periodic Test${exam.testNumber ? ` ${exam.testNumber}` : ""}`
+              : "Examination";
             const subjectName = document.createElement("span");
             subjectName.textContent = exam.class === student.class
               ? exam.subject
               : `${exam.subject} · ${exam.class}`;
+            paperDetails.append(paperType, subjectName);
             const clearButton = document.createElement("button");
             clearButton.className = "button button-danger button-small";
             clearButton.type = "button";
             clearButton.textContent = "Clear";
             clearButton.addEventListener("click", () =>
-              clearSubmission(student.admission_no, exam.subject, exam.class)
+              clearSubmission(student.admission_no, exam.subject, exam.class, exam.paperId, paperType.textContent)
             );
-            examRow.append(subjectName, clearButton);
+            examRow.append(paperDetails, clearButton);
             studentCard.appendChild(examRow);
           });
           studentResults.appendChild(studentCard);
@@ -354,13 +374,13 @@
     loadSubmittedStudents();
     setInterval(loadSubmittedStudents, 60000);
 
-    async function clearSubmission(admissionNo, subject, studentClass) {
-      if (!confirm(`Clear the saved ${subject} result for ${admissionNo} (${studentClass})? The student will be able to sit the active paper again.`)) return;
+    async function clearSubmission(admissionNo, subject, studentClass, paperId, paperType) {
+      if (!confirm(`Clear the saved ${paperType} result for ${subject}, ${admissionNo} (${studentClass})? The student will be able to sit this paper again.`)) return;
       try {
         const response = await fetch("/admin/reset-student", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ admission_no: admissionNo, subject, class: studentClass })
+          body: JSON.stringify({ admission_no: admissionNo, subject, class: studentClass, paper_id: paperId })
         });
         const result = await response.json();
         if (!response.ok || !result.success) throw new Error(result.message || "The submission was not cleared.");

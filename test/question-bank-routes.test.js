@@ -17,7 +17,10 @@ function createRouteHarness(register, dependencies = {}) {
   const app = {};
   for (const method of ["get", "post", "put", "delete"]) {
     app[method] = (route, ...middleware) => {
-      handlers.set(`${method.toUpperCase()} ${route}`, middleware[middleware.length - 1]);
+      const routes = Array.isArray(route) ? route : [route];
+      routes.forEach((routePath) =>
+        handlers.set(`${method.toUpperCase()} ${routePath}`, middleware[middleware.length - 1])
+      );
     };
   }
   register({ app, requireStaff: (_req, _res, next) => next(),
@@ -37,6 +40,8 @@ function createResponse() {
     json(body) { this.body = body; return this; },
     set(headers) { Object.assign(this.headers, headers); return this; },
     send(body) { this.body = body; return this; },
+    render(view, data) { this.view = view; this.data = data; return this; },
+    redirect(location) { this.redirectTo = location; return this; },
   };
 }
 
@@ -132,6 +137,36 @@ test("student router owns dashboard, answer synchronization, and submission endp
   assert.equal(studentRoutes.has("POST /api/save-answers"), true);
   assert.equal(studentRoutes.has("POST /submit-results"), true);
   assert.equal(studentRoutes.has("GET /logout"), true);
+});
+
+test("student login returns to the periodic-test page when it was the requested destination", () => {
+  const student = {
+    admission_no: "A1",
+    surname: "ABLE",
+    class: "JSS1",
+    subjects: "[]",
+  };
+  const studentRoutes = createRouteHarness(registerStudentRoutes, {
+    db: { get: (_sql, _params, callback) => callback(null, student) },
+    logAttemptEvent: () => {},
+  });
+  const loginPage = createResponse();
+  studentRoutes.get("GET /")({ query: { returnTo: "/periodic-test" } }, loginPage);
+  assert.equal(loginPage.data.returnTo, "/periodic-test");
+
+  const request = {
+    body: {
+      admission_no: "A1",
+      surname: "ABLE",
+      student_class: "JSS1",
+      return_to: loginPage.data.returnTo,
+    },
+    session: {},
+  };
+  const loginResponse = createResponse();
+  studentRoutes.get("POST /login")(request, loginResponse);
+  assert.equal(loginResponse.redirectTo, "/periodic-test");
+  assert.equal(request.session.student, student);
 });
 
 test("exam paper approval is recorded and only pending papers can be approved", async () => {
@@ -257,6 +292,193 @@ test("admin results router owns report and scorecard endpoints", () => {
   assert.equal(resultRoutes.has("POST /admin/save-excel-to-folder"), true);
 });
 
+test("admin results data uses the examination paper and returns its cumulative CA marks", async () => {
+  const rows = [{ admission_no: "A1", score: 35, total: 45, continuous_assessment_score: 40 }];
+  const queryCalls = [];
+  const answerOptions = [
+    { result_id: 1, admission_no: "A1", paper_type: "examination", test_number: null, answer_available: 1 },
+    { result_id: 2, admission_no: "A1", paper_type: "periodic_test", test_number: 1, answer_available: 1 },
+    { result_id: 3, admission_no: "A1", paper_type: "periodic_test", test_number: 2, answer_available: 0 },
+  ];
+  const resultRoutes = createRouteHarness(registerAdminResultsRoutes, {
+    normalizeAcademicSession: (value) => value,
+    subjectLevelForClass: () => "JSS",
+    subjectNameIsValid: () => true,
+    subjectNamesMatch: () => true,
+    getAcademicSessions: () => ["2026/2027"],
+    REPORT_RESULTS_FOR_PAPER_QUERY: "SELECT * FROM report_results",
+    getDb: async (sql) => {
+      if (sql.includes("subject_catalog")) return { exists: true };
+      if (sql.includes("FROM exam_papers")) {
+        return {
+          paper_id: "exam-1",
+          academic_session: "2026/2027",
+          term: "First_term",
+          class: "JSS1",
+          subject: "Mathematics",
+          questions_json: JSON.stringify([{ marks: 45 }]),
+        };
+      }
+      if (sql.includes("exam_question_rules")) return { question_count: 1 };
+      return null;
+    },
+    allDb: async (sql, params) => {
+      queryCalls.push(params);
+      return sql.includes("audit_result") ? answerOptions : rows;
+    },
+    calculateMaximumMarks: (questions) => questions.reduce((sum, question) => sum + question.marks, 0),
+    reportCardMarkSplit: () => ({
+      continuousAssessmentMarks: 40,
+      mcqMarks: 45,
+      theoryMarks: 15,
+      totalMarks: 100,
+    }),
+    scorecardUpload: { single: () => (_req, _res, next) => next() },
+  });
+  const response = createResponse();
+  await resultRoutes.get("GET /admin/api/results-data")({
+    query: {
+      academicSession: "2026/2027",
+      term: "First_term",
+      class: "JSS1",
+      subject: "Mathematics",
+    },
+  }, response);
+  assert.equal(response.body.paperId, "exam-1");
+  assert.equal(response.body.examMaximumMarks, 45);
+  assert.deepEqual(response.body.markSplit, {
+    continuousAssessmentMarks: 40,
+    mcqMarks: 45,
+    theoryMarks: 15,
+    totalMarks: 100,
+  });
+  assert.deepEqual(response.body.rows, [{
+    ...rows[0],
+    answer_options: [
+      { resultId: 1, paperType: "examination", testNumber: null, available: true },
+      { resultId: 2, paperType: "periodic_test", testNumber: 1, available: true },
+      { resultId: 3, paperType: "periodic_test", testNumber: 2, available: false },
+    ],
+  }]);
+  assert.deepEqual(queryCalls[0], [
+    "Mathematics",
+    "2026/2027",
+    "First_term",
+    "Mathematics",
+    "exam-1",
+    "JSS1",
+  ]);
+  assert.deepEqual(queryCalls[1], ["JSS1", "Mathematics", "2026/2027", "First_term"]);
+});
+
+test("student answer audit lookup accepts a periodic test result for its selected context", async () => {
+  let auditLookupSql = "";
+  const resultRoutes = createRouteHarness(registerAdminResultsRoutes, {
+    getAcademicSessions: () => ["2026/2027"],
+    subjectLevelForClass: () => "JSS",
+    subjectNameIsValid: () => true,
+    subjectNamesMatch: () => true,
+    getDb: async (sql) => {
+      auditLookupSql = sql;
+      return {
+        id: 2,
+        paper_id: "test-1",
+        admission_no: "A1",
+        class: "JSS1",
+        subject: "Mathematics",
+        paper_academic_session: "2026/2027",
+        paper_term: "First_term",
+        answer_details: null,
+        integrity_signature: null,
+      };
+    },
+    scorecardUpload: { single: () => (_req, _res, next) => next() },
+  });
+  const response = createResponse();
+  await resultRoutes.get("GET /admin/api/student-scorecard/:resultId")({
+    params: { resultId: "2" },
+    query: {
+      academicSession: "2026/2027",
+      term: "First_term",
+      class: "JSS1",
+      subject: "Mathematics",
+    },
+  }, response);
+  assert.equal(response.statusCode, 410);
+  assert.match(auditLookupSql, /LEFT JOIN periodic_test_papers AS test_paper/);
+});
+
+test("admin results Excel export writes cumulative CA into the CA column", async () => {
+  const rows = [{
+    admission_no: "A1",
+    surname: "Able",
+    weighted_score: 45,
+    continuous_assessment_score: 27,
+  }];
+  const exportSheet = {
+    columns: [],
+    rows: [],
+    addRow(row) { this.rows.push(row); },
+  };
+  class Workbook {
+    constructor() {
+      this.calcProperties = {};
+      this.xlsx = { writeBuffer: async () => Buffer.from("xlsx") };
+    }
+    addWorksheet() { return exportSheet; }
+  }
+  const resultRoutes = createRouteHarness(registerAdminResultsRoutes, {
+    normalizeAcademicSession: (value) => value,
+    subjectLevelForClass: () => "JSS",
+    subjectNameIsValid: () => true,
+    subjectNamesMatch: () => true,
+    getAcademicSessions: () => ["2026/2027"],
+    getDb: async (sql) => {
+      if (sql.includes("subject_catalog")) return { exists: true };
+      if (sql.includes("FROM exam_papers")) {
+        return {
+          paper_id: "exam-1",
+          academic_session: "2026/2027",
+          term: "First_term",
+          class: "JSS1",
+          subject: "Mathematics",
+          questions_json: JSON.stringify([{ marks: 45 }]),
+        };
+      }
+      if (sql.includes("exam_question_rules")) return { question_count: 1 };
+      return null;
+    },
+    allDb: async () => rows,
+    calculateMaximumMarks: (questions) => questions.reduce((sum, question) => sum + question.marks, 0),
+    reportCardMarkSplit: () => ({
+      continuousAssessmentMarks: 40,
+      mcqMarks: 45,
+      theoryMarks: 15,
+      totalMarks: 100,
+    }),
+    reportCardColumnHeaders: () => [
+      "CA (40 MARKS)",
+      "MCQ (45 MARKS)",
+      "THEORY (15 MARKS)",
+      "TOTAL (100)",
+    ],
+    scorecardUpload: { single: () => (_req, _res, next) => next() },
+    ExcelJS: { Workbook },
+  });
+  const response = createResponse();
+  await resultRoutes.get("POST /admin/save-excel-to-folder")({
+    body: {
+      academicSession: "2026/2027",
+      term: "First_term",
+      class: "JSS1",
+      subject: "Mathematics",
+    },
+  }, response);
+  assert.equal(exportSheet.columns[2].header, "CA (40 MARKS)");
+  assert.equal(exportSheet.rows[0].ca, 27);
+  assert.equal(response.body.toString(), "xlsx");
+});
+
 test("new setter router owns imports and publishing routes", () => {
   const upload = { single: () => (_req, _res, next) => next() };
   const setterRoutes = createRouteHarness(registerNewSetterRoutes, {
@@ -285,8 +507,59 @@ test("new setter router owns imports and publishing routes", () => {
     projectRoot: process.cwd(),
   });
   assert.equal(setterRoutes.has("GET /setter"), true);
+  assert.equal(setterRoutes.has("GET /periodic-test/setter"), true);
   assert.equal(setterRoutes.has("POST /setter/new/api/publish"), true);
   assert.equal(setterRoutes.has("POST /setter/new/api/json/preview"), true);
+});
+
+test("periodic test publishing rejects marks above 40 and stores separate test papers", async () => {
+  const statements = [];
+  const setterRoutes = createRouteHarness(registerNewSetterRoutes, {
+    db: { get() {}, run() {} },
+    jsonImportUpload: { single: () => (_req, _res, next) => next() },
+    excelImportUpload: { single: () => (_req, _res, next) => next() },
+    fs: {},
+    path,
+    crypto: require("node:crypto"),
+    XLSX: {},
+    ExcelJS: {},
+    JSZip: {},
+    normalizeAcademicSession: (value) => value,
+    subjectLevelForClass: () => "JSS",
+    subjectNameIsValid: () => true,
+    getDb: async (sql) => sql.includes("subject_catalog") ? { registered: true } : null,
+    runDb: async (sql, params) => {
+      statements.push({ sql, params });
+      return { changes: 1 };
+    },
+  });
+  const publish = setterRoutes.get("POST /setter/new/api/publish");
+  const body = {
+    assessmentType: "periodic-test",
+    academicSession: "2026/2027",
+    term: "First_term",
+    className: "JSS1",
+    subject: "Mathematics",
+    testNumber: 1,
+    duration: 30,
+    questions: [{ text: "Question", options: ["A", "B", "C", "D"], correct: 0 }],
+    questionsPerStudent: 1,
+    totalMark: 40.01,
+  };
+  const overLimitResponse = createResponse();
+  await publish({ body, session: { teacher: { id: 1, role: "superadmin" } } }, overLimitResponse);
+  assert.equal(overLimitResponse.statusCode, 400);
+  assert.equal(statements.length, 0);
+
+  const validResponse = createResponse();
+  await publish({
+    body: { ...body, totalMark: 40 },
+    session: { teacher: { id: 1, role: "superadmin" } },
+  }, validResponse);
+  assert.equal(validResponse.statusCode, 201);
+  assert.equal(validResponse.body.assessmentType, "periodic-test");
+  assert.match(statements[0].sql, /INSERT INTO periodic_test_papers/);
+  assert.equal(statements[0].params[7], 40);
 });
 
 test("setter draft router owns import audits and draft lifecycle routes", () => {

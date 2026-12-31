@@ -1,4 +1,6 @@
 (() => {
+  const assessmentType = document.body.dataset.assessmentType || "examination";
+  const maximumMark = assessmentType === "periodic-test" ? 40 : 60;
   const state = {
     questions: [],
     editingIndex: null,
@@ -60,6 +62,8 @@
       className: document.getElementById("examClass").value,
       subject: document.getElementById("subjectName").value,
       duration: Number(document.getElementById("examDuration").value),
+      assessmentType,
+      testNumber: document.getElementById("periodicTestNumber")?.value || "",
     };
     const nameField = document.getElementById("draftName");
     const defaultName = [
@@ -67,6 +71,7 @@
       metadata.className,
       String(metadata.term || "").replace(/_/g, " "),
       metadata.academicSession,
+      ...(assessmentType === "periodic-test" ? [`Test_${metadata.testNumber || 1}`] : []),
     ].filter(Boolean).join("_").replace(/\s+/g, "_");
     if (!nameField.value.trim() && defaultName) nameField.value = defaultName;
     metadata.title = nameField.value.trim() || defaultName || "Untitled examination draft";
@@ -86,7 +91,15 @@
     const studentClass = document.getElementById("examClass").value;
     const term = document.getElementById("examTerm").value;
     const session = document.getElementById("examAcademicSession").value;
-    return [subject, studentClass, term, session]
+    return [
+      subject,
+      studentClass,
+      term,
+      session,
+      ...(assessmentType === "periodic-test"
+        ? [`Test_${document.getElementById("periodicTestNumber")?.value || 1}`]
+        : []),
+    ]
       .filter(Boolean)
       .join("_")
       .replace(/\s+/g, "_")
@@ -485,7 +498,7 @@
     const summary = document.getElementById("markPerQuestion");
     const totalCents = Math.round(total * 100);
     if (Number.isSafeInteger(questions) && questions > 0 &&
-        Number.isFinite(total) && total > 0 && total <= 60 &&
+        Number.isFinite(total) && total > 0 && total <= maximumMark &&
         totalCents % questions === 0) {
       const marks = (totalCents / questions) / 100;
       summary.textContent = `${marks.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")} marks`;
@@ -503,6 +516,7 @@
       questionsAvailable: state.questions.length,
       questionsPerStudent: Number(document.getElementById("questionsPerStudent").value),
       totalMark: Number(document.getElementById("totalExamMark").value),
+      assessmentType,
       randomize: randomizeValue === "yes",
       shuffleQuestions: document.getElementById("shuffleQuestionsCheckbox").checked,
       shuffleOptions: document.getElementById("shuffleOptionsCheckbox").checked,
@@ -653,7 +667,13 @@
       setMessage("Choose a subject before publishing.", true);
       return;
     }
-    if (!confirm("Publish this examination paper now?")) return;
+    const testNumber = document.getElementById("periodicTestNumber")?.value;
+    if (assessmentType === "periodic-test" &&
+        (!Number.isSafeInteger(Number(testNumber)) || Number(testNumber) < 1)) {
+      setMessage("Enter a positive whole-number test number.", true);
+      return;
+    }
+    if (!confirm(`Publish this ${assessmentType === "periodic-test" ? "periodic test" : "examination"} paper now?`)) return;
     elements.publishButton.disabled = true;
     setDraftSaveStatus("Publishing…");
     try {
@@ -662,6 +682,8 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           draftId: state.draftId,
+          assessmentType,
+          testNumber: testNumber ? Number(testNumber) : undefined,
           academicSession: document.getElementById("examAcademicSession").value,
           term: document.getElementById("examTerm").value,
           className: document.getElementById("examClass").value,
@@ -678,7 +700,8 @@
       if (!response.ok || !result.success) throw new Error(result.message || "The paper could not be published.");
       setDraftSaveStatus("Published", true);
       setMessage(
-        `Published ${result.questionsAvailable} questions; ${result.questionsPerStudent} per student × ${result.marksPerQuestion} marks.`,
+        result.message ||
+          `Published ${result.questionsAvailable} questions; ${result.questionsPerStudent} per student × ${result.marksPerQuestion} marks.`,
         false
       );
     } catch (error) {
@@ -696,6 +719,10 @@
       updateDraftNameFromSelection();
       scheduleDraftSave();
     });
+    document.getElementById("periodicTestNumber")?.addEventListener("change", () => {
+      updateDraftNameFromSelection();
+      scheduleDraftSave();
+    });
   });
   document.getElementById("draftName").addEventListener("input", (event) => {
     state.draftNameTouched = Boolean(event.target.value.trim());
@@ -707,13 +734,22 @@
       const response = await fetch("/setter/new/api/drafts");
       const result = await response.json();
       if (!response.ok || !result.success) throw new Error(result.message || "Drafts could not be loaded.");
-      if (!result.drafts.length) {
+      const compatibleDrafts = result.drafts.filter((draft) => {
+        try {
+          const metadata = JSON.parse(draft.metadata_json || "{}");
+          return (metadata.assessmentType || "examination") === assessmentType;
+        } catch (error) {
+          console.error(`Draft ${draft.id} metadata could not be read:`, error);
+          return false;
+        }
+      });
+      if (!compatibleDrafts.length) {
         const empty = document.createElement("p");
-        empty.textContent = "No server drafts yet.";
+        empty.textContent = `No ${assessmentType === "periodic-test" ? "periodic test" : "examination"} drafts yet.`;
         elements.draftListContent.appendChild(empty);
         return;
       }
-      result.drafts.forEach((draft) => {
+      compatibleDrafts.forEach((draft) => {
         const card = document.createElement("article");
         card.className = "draft-card";
         const copy = document.createElement("div");
@@ -764,6 +800,9 @@
       const subjectSelect = document.getElementById("subjectName");
       subjectSelect.dataset.selectedValue = metadata.subject || "";
       document.getElementById("examDuration").value = metadata.duration || 40;
+      if (document.getElementById("periodicTestNumber")) {
+        document.getElementById("periodicTestNumber").value = metadata.testNumber || 1;
+      }
       const draftNameField = document.getElementById("draftName");
       draftNameField.value = metadata.title || getDraftDefaultName();
       state.draftNameTouched = Boolean(metadata.title);

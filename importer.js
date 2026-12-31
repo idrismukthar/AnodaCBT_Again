@@ -62,8 +62,8 @@ Usage:
   node importer.js --classes JSS1,SSS1
   node importer.js --classes JSS2 --allow-empty
 
-By default all six workbooks are required and a full replacement preview is shown.
-Selected-class imports only replace the listed classes. Every import requires
+By default all six workbooks are required and a migration upsert preview is shown.
+Selected-class imports update existing identities and add missing records. Every import requires
 interactive confirmation and creates a verified database backup first.
 --allow-empty is required if a selected workbook contains no student rows.`);
 }
@@ -95,7 +95,7 @@ async function main() {
     console.log(`\nVerified database backup created: ${path.relative(__dirname, backupPath)}`);
 
     const confirmation = preview.fullReplacement
-      ? "REPLACE ALL"
+      ? "UPSERT ALL"
       : `UPDATE ${preview.requestedClasses.join(",")}`;
     if (!await requestConfirmation(confirmation)) {
       console.log("Import cancelled. Existing student records were not changed.");
@@ -109,7 +109,7 @@ async function main() {
     console.log("=====================");
     console.log(`Mode: ${report.mode}`);
     console.log(`Student records imported: ${report.importedCount}`);
-    console.log(`Student records replaced: ${report.replacedCount}`);
+    console.log(`Student records removed: ${report.replacedCount}`);
     Object.entries(report.importedByClass).forEach(([studentClass, count]) => {
       console.log(
         `  ${studentClass}: imported ${count}; replaced ${report.replacedByClass[studentClass] || 0}`

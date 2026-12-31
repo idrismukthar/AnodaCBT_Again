@@ -44,6 +44,14 @@ test("selects scores only from the chosen paper and leaves others not taken", as
   try {
     await new Promise((resolve, reject) => db.exec(`
       CREATE TABLE students (admission_no TEXT, surname TEXT, class TEXT);
+      CREATE TABLE periodic_test_papers (
+        paper_id TEXT PRIMARY KEY,
+        academic_session TEXT,
+        term TEXT,
+        class TEXT,
+        subject TEXT,
+        maximum_marks REAL
+      );
       CREATE TABLE results (
         id INTEGER PRIMARY KEY,
         admission_no TEXT,
@@ -64,23 +72,45 @@ test("selects scores only from the chosen paper and leaves others not taken", as
         ('student-a', 'Able', 'SSS1'),
         ('student-b', 'Baker', 'SSS1'),
         ('student-c', 'Cole', 'SSS1');
+      INSERT INTO periodic_test_papers VALUES
+        ('test-1', '2025/2026', 'Second_term', 'SSS1', 'Biology', 40),
+        ('test-2', '2025/2026', 'Second_term', 'SSS1', 'Biology', 10),
+        ('other-term-test', '2025/2026', 'First_term', 'SSS1', 'Biology', 40),
+        ('other-session-test', '2026/2027', 'Second_term', 'SSS1', 'Biology', 40);
       INSERT INTO results
         (id, admission_no, class, subject, score, total, weighted_score, paper_term, paper_id, timestamp)
         VALUES
         (1, 'student-a', 'SSS1', 'Biology', 18, 40, 18, 'First_term', 'first-paper', '2026-01-01'),
         (2, 'student-a', 'SSS1', 'Biology', 32, 40, 32, 'Second_term', 'selected-paper', '2026-04-01'),
         (3, 'student-b', 'SSS1', 'Biology', 15, 40, 15, 'Second_term', 'another-session-paper', '2026-04-02'),
-        (4, 'student-c', 'SSS1', 'Biology', 12, 40, 12, NULL, NULL, '2025-01-01');
+        (4, 'student-c', 'SSS1', 'Biology', 12, 40, 12, NULL, NULL, '2025-01-01'),
+        (5, 'student-a', 'SSS1', 'Biology', 35, 40, 35, 'Second_term', 'test-1', '2026-04-03'),
+        (6, 'student-a', 'SSS1', 'Biology', 7, 10, 7, 'Second_term', 'test-2', '2026-04-04'),
+        (7, 'student-a', 'SSS1', 'Biology', 8, 40, 8, 'First_term', 'other-term-test', '2026-01-02'),
+        (8, 'student-a', 'SSS1', 'Biology', 9, 40, 9, 'Second_term', 'other-session-test', '2026-08-02'),
+        (9, 'student-b', 'SSS1', 'Biology', 5, 40, 5, 'Second_term', 'test-1', '2026-04-05'),
+        (10, 'student-c', 'SSS1', 'Biology', 40, 40, 40, 'Second_term', 'test-1', '2026-04-06'),
+        (11, 'student-b', 'SSS1', 'Biology', 15, 15, 15, 'Second_term', 'test-2', '2026-04-07');
     `, (error) => error ? reject(error) : resolve()));
 
     const rows = await new Promise((resolve, reject) => {
-      db.all(REPORT_RESULTS_FOR_PAPER_QUERY, ["Biology", "selected-paper", "SSS1"],
+      db.all(REPORT_RESULTS_FOR_PAPER_QUERY, [
+        "Biology",
+        "2025/2026",
+        "Second_term",
+        "Biology",
+        "selected-paper",
+        "SSS1",
+      ],
         (error, result) => error ? reject(error) : resolve(result));
     });
     assert.equal(rows.length, 3);
     assert.equal(rows.find((row) => row.admission_no === "student-a").score, 32);
     assert.equal(rows.find((row) => row.admission_no === "student-b").result_id, null);
     assert.equal(rows.find((row) => row.admission_no === "student-c").result_id, null);
+    assert.equal(rows.find((row) => row.admission_no === "student-a").continuous_assessment_score, 40);
+    assert.equal(rows.find((row) => row.admission_no === "student-b").continuous_assessment_score, 15);
+    assert.equal(rows.find((row) => row.admission_no === "student-c").continuous_assessment_score, 40);
   } finally {
     await new Promise((resolve, reject) => db.close((error) => error ? reject(error) : resolve()));
   }

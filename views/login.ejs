@@ -14,7 +14,7 @@
         <h1>The Leaders Memorial Private School</h1>
         <p>Computer-Based Testing Portal</p>
       </div>
-      <small>Secure examination access</small>
+      <small>Secure student access</small>
     </section>
     <main class="login-card">
       <h2>Student Sign In</h2>
@@ -23,6 +23,7 @@
         <div class="login-error" role="alert"><%= error %></div>
       <% } %>
       <form action="/login" method="POST" autocomplete="off">
+        <input type="hidden" name="return_to" value="<%= returnTo || '/dashboard' %>">
         <label for="admissionNo">Admission number</label>
         <input id="admissionNo" type="text" name="admission_no" autocomplete="off" required>
 

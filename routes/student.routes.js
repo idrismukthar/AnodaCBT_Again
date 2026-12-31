@@ -2,27 +2,39 @@ function registerStudentRoutes({ app, db, allDb, getDb, runDb, subjectLevelForCl
   loadExamPaper, examTermFromFilename, finalizeExamAttempt, logAttemptEvent,
   scorecardAnswerRows, signScorecard, calculateMaximumMarks,
   resolveActiveStudentExamPaperId, studentLoginLimiter }) {
-app.get("/", (req, res) => res.render("login", { error: null }));
+const loginReturnTo = (value) => value === "/periodic-test" ? "/periodic-test" : "/dashboard";
+
+app.get("/", (req, res) => res.render("login", {
+  error: null,
+  returnTo: loginReturnTo(req.query?.returnTo),
+}));
 
 app.post("/login", studentLoginLimiter, (req, res) => {
   const { admission_no, surname, student_class } = req.body;
+  const returnTo = loginReturnTo(req.body.return_to);
   if (!admission_no?.trim() || !surname?.trim() || !student_class) {
     return res.status(400).render("login", {
       error: "Please enter your admission number, surname and class, then try again.",
+      returnTo,
     });
   }
   db.get(
-    `SELECT * FROM students WHERE admission_no = ?`,
+    `SELECT s.*, COALESCE(p.status,'active') AS lifecycle_status
+     FROM students s
+     LEFT JOIN student_profiles p ON p.admission_no=s.admission_no
+     WHERE s.admission_no = ?`,
     [admission_no.trim()],
     (err, student) => {
       if (err) {
         console.error("Student sign-in lookup failed:", err);
         return res.status(500).render("login", {
           error: "Student sign-in is temporarily unavailable. Please try again.",
+          returnTo,
         });
       }
       if (
         student &&
+        (student.lifecycle_status == null || student.lifecycle_status === "active") &&
         student.surname === surname.trim().toUpperCase() &&
         student.class === student_class
       ) {
@@ -55,10 +67,11 @@ app.post("/login", studentLoginLimiter, (req, res) => {
         }).catch((error) => {
           console.error("Student reauthentication audit lookup failed:", error);
         });
-        return res.redirect("/dashboard");
+        return res.redirect(returnTo);
       } else
         res.render("login", {
           error: "The details entered do not match a student record. Check your admission number, uppercase surname and class, then try logging in again.",
+          returnTo,
         });
     }
   );
@@ -160,7 +173,7 @@ app.get("/logout", (req, res) => {
   req.session.destroy(() => res.redirect("/"));
 });
 
-app.post("/api/save-answers", async (req, res) => {
+app.post(["/api/save-answers", "/periodic-test/api/save-answers"], async (req, res) => {
   if (!req.session.student) {
     return res.status(401).json({
       success: false,
@@ -300,7 +313,7 @@ app.post("/api/save-answers", async (req, res) => {
   }
 });
 
-app.post("/submit-results", async (req, res) => {
+app.post(["/submit-results", "/periodic-test/submit-results"], async (req, res) => {
   if (!req.session.student) {
     return res.status(401).json({
       success: false,
@@ -416,11 +429,18 @@ app.post("/submit-results", async (req, res) => {
       });
     }
 
-    const activeExam = await getDb(
+    const activePeriodicTest = await getDb(
+      `SELECT paper_id FROM periodic_test_papers
+       WHERE paper_id = ? AND class = ? AND subject = ? COLLATE NOCASE
+         AND is_active = 1 AND lifecycle_status = 'approved'`,
+      [paperId, studentClass, subject]
+    );
+    const activeExam = activePeriodicTest ? null : await getDb(
       `SELECT is_active, paper_id FROM active_exams WHERE subject = ? COLLATE NOCASE AND class = ?`,
       [subject, studentClass]
     );
-    if (!activeExam || activeExam.is_active !== 1 || activeExam.paper_id !== paperId) {
+    if (!activePeriodicTest &&
+        (!activeExam || activeExam.is_active !== 1 || activeExam.paper_id !== paperId)) {
       return res.status(403).json({
         success: false,
         code: "EXAM_INACTIVE",

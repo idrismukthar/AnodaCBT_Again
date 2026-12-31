@@ -3,17 +3,17 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Anoda CBT | New Question Setter</title>
+  <title>Anoda CBT | <%= assessmentType === "periodic-test" ? "Periodic Test Setter" : "Examination Question Setter" %></title>
   <link rel="stylesheet" href="/styles/tlmps-admin.css">
   <link rel="stylesheet" href="/styles/new-setter.css">
 </head>
-<body>
-<%- include("partials/admin_header", { user, current: "setter", subtitle: "New Question Setter" }) %>
+<body data-assessment-type="<%= assessmentType || 'examination' %>">
+<%- include("partials/admin_header", { user, current: assessmentType === "periodic-test" ? "periodic-test-setter" : "setter", subtitle: assessmentType === "periodic-test" ? "Periodic Test Setter" : "Examination Question Setter" }) %>
 <main class="new-setter-shell">
   <aside class="new-setter-sidebar" aria-label="Setter stages">
     <div>
-      <p class="workspace-eyebrow">Question Setter</p>
-      <h1>New examination</h1>
+      <p class="workspace-eyebrow"><%= assessmentType === "periodic-test" ? "Periodic Test Setter" : "Examination Question Setter" %></p>
+      <h1><%= assessmentType === "periodic-test" ? "New periodic test" : "New examination" %></h1>
     </div>
     <nav class="setter-steps" aria-label="Creation steps">
       <button class="setter-step active" type="button" data-step="questions">
@@ -36,6 +36,9 @@
       </div>
       <div class="workspace-actions">
         <span id="newSetterSaveStatus" class="save-status">Not saved</span>
+        <% if (assessmentType === "periodic-test" && user.role === "superadmin") { %>
+          <a class="button button-quiet" href="/admin/periodic-tests">Manage periodic tests</a>
+        <% } %>
         <button id="newSetterDraftsButton" class="button button-quiet" type="button">My drafts</button>
         <button id="newSetterSaveButton" class="button button-primary" type="button">Save draft</button>
       </div>
@@ -98,7 +101,7 @@
     <div id="manualWorkspace" class="manual-workspace">
       <section class="exam-details-panel" aria-labelledby="examDetailsTitle">
         <div class="panel-heading">
-          <div><p class="workspace-eyebrow">Step 1</p><h3 id="examDetailsTitle">Examination details</h3></div>
+          <div><p class="workspace-eyebrow">Step 1</p><h3 id="examDetailsTitle"><%= assessmentType === "periodic-test" ? "Periodic test details" : "Examination details" %></h3></div>
         </div>
         <div class="details-grid">
           <label>Academic session
@@ -129,6 +132,12 @@
           <label>Duration
             <div class="input-with-unit"><input id="examDuration" type="number" min="1" max="300" value="40"><span>minutes</span></div>
           </label>
+          <% if (assessmentType === "periodic-test") { %>
+            <label>Test number
+              <input id="periodicTestNumber" type="number" min="1" step="1" value="1" required>
+              <small>Use a different number for each test in this term.</small>
+            </label>
+          <% } %>
         </div>
         <label style="display:block;margin-top:10px;">Draft name
           <input id="draftName" type="text" maxlength="160" placeholder="SUBJECT_CLASS_TERM_SESSION">
@@ -209,8 +218,8 @@
           <label><input id="shuffleOptionsCheckbox" type="checkbox"> Randomize answer options</label>
         </div>
         <div class="mark-calculator">
-          <label>Total examination mark
-            <input id="totalExamMark" type="number" min="0.01" max="60" step="0.01" value="30">
+          <label>Total <%= assessmentType === "periodic-test" ? "test" : "examination" %> mark
+            <input id="totalExamMark" type="number" min="0.01" max="<%= assessmentType === 'periodic-test' ? 40 : 60 %>" step="0.01" value="30">
           </label>
           <div class="mark-summary">
             <span>Mark per question</span>
@@ -219,7 +228,7 @@
         </div>
         <p id="configurationMessage" class="form-message" role="status" aria-live="polite"></p>
         <button id="validateConfigurationButton" class="button button-primary" type="button">Validate configuration</button>
-        <button id="publishNewSetterButton" class="button button-primary" type="button" disabled>Publish examination</button>
+        <button id="publishNewSetterButton" class="button button-primary" type="button" disabled>Publish <%= assessmentType === "periodic-test" ? "periodic test" : "examination" %></button>
       </div>
     </section>
 

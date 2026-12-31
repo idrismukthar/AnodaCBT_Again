@@ -15,7 +15,10 @@
         <span>Student Examination Portal</span>
       </div>
     </div>
-    <a class="student-logout" href="/logout">Sign out</a>
+    <div style="display:flex;align-items:center;gap:8px">
+      <a class="student-logout" href="/periodic-test">Periodic tests</a>
+      <a class="student-logout" href="/logout">Sign out</a>
+    </div>
   </header>
 
   <main class="dashboard-shell">
@@ -40,10 +43,13 @@
           <% availableExams.forEach(paper => { %>
             <article class="subject-card">
               <strong><%= paper.subject %></strong>
+              <% if (paper.term) { %>
+                <span><%= paper.term.replace("_", " ") %></span>
+              <% } %>
               <% if (paper.unavailable) { %>
                 <span class="subject-unavailable">Paper unavailable. Contact the administrator.</span>
               <% } else { %>
-                <a href="/start-exam/<%= encodeURIComponent(paper.subject) %>"
+                <a href="/start-exam/<%= encodeURIComponent(paper.subject) %>?paperId=<%= encodeURIComponent(paper.paperId || '') %>"
                    class="exam-start-link"
                    data-subject="<%= paper.subject %>"
                    data-duration="<%= paper.durationMinutes %>"

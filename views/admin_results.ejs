@@ -44,9 +44,10 @@
         #resultsTable tbody tr:hover { background: var(--purple-light); }
         .score-badge { display: inline-flex; min-width: 40px; justify-content: center; padding: 5px 9px; border-radius: 8px; color: #15803d; background: var(--mint); font-weight: 800; }
         .not-taken { color: var(--muted); font-size: 11px; }
-        .answer-audit-button, .verify-scorecard-button { min-height: 32px; border: 1px solid var(--purple-light); border-radius: 9px; padding: 6px 9px; color: var(--purple-mid); background: var(--white); cursor: pointer; font-size: 10px; font-weight: 800; white-space: nowrap; }
-        .answer-audit-button:hover, .verify-scorecard-button:hover { border-color: var(--purple-mid); background: var(--lilac); }
-        .answer-audit-button:disabled { opacity: .55; cursor: not-allowed; }
+        .answer-audit-button, .answer-audit-select, .verify-scorecard-button { min-height: 32px; border: 1px solid var(--purple-light); border-radius: 9px; padding: 6px 9px; color: var(--purple-mid); background: var(--white); cursor: pointer; font: inherit; font-size: 10px; font-weight: 800; white-space: nowrap; }
+        .answer-audit-button:hover, .answer-audit-select:hover, .verify-scorecard-button:hover { border-color: var(--purple-mid); background: var(--lilac); }
+        .answer-audit-button:disabled, .answer-audit-select:disabled { opacity: .55; cursor: not-allowed; }
+        .answer-audit-select:focus-visible { outline: 3px solid var(--purple-mid); outline-offset: 2px; }
         .results-utility { padding: 0 18px 16px; }
         .scorecard-verifier { border: 1px solid var(--border); border-radius: 12px; background: var(--white); }
         .scorecard-verifier summary { padding: 11px 13px; color: var(--slate-mid); cursor: pointer; font-size: 11px; font-weight: 800; }
@@ -166,8 +167,8 @@
                     <th>Adm. No</th>
                     <th>Surname</th>
                     <th>Class</th>
-                    <th>Raw Score</th>
-                    <th>Exam Score</th>
+                    <th>CA (40 MARKS)</th>
+                    <th id="mcqScoreHeader">MCQ Score</th>
                     <th>Answer Audit</th>
                 </tr>
             </thead>
@@ -322,9 +323,12 @@ async function fetchResults() {
         banner.style.display = "block";
         banner.textContent =
             `Viewing ${filters.subject} · ${filters.class} · ${filters.term.replace(/_/g, " ")} · ${filters.academicSession}`;
+        document.getElementById("mcqScoreHeader").textContent = result.markSplit
+            ? `MCQ (${result.markSplit.mcqMarks} MARKS)`
+            : "MCQ Score";
         renderTable(currentData);
         showStatus(result.marksError || (!result.paperId
-            ? "No exam paper is configured for this session and term. Students are shown as not taken."
+            ? "No examination paper is configured for this session and term. CA totals are still shown."
             : ""));
         if (result.marksError) showStatus(result.marksError, true);
     } catch (error) {
@@ -355,6 +359,12 @@ function renderTable(data) {
         [result.admission_no, result.surname, result.class].forEach((value) => {
             row.insertCell().textContent = value || "—";
         });
+        const caCell = row.insertCell();
+        const caBadge = document.createElement("span");
+        caBadge.className = "score-badge";
+        caBadge.textContent = `${Number(result.continuous_assessment_score || 0)}/40`;
+        caCell.appendChild(caBadge);
+
         const scoreCell = row.insertCell();
         if (result.result_id !== null && result.score !== null && result.score !== undefined) {
             scoreCell.textContent = `${result.score}/${result.total}`;
@@ -362,29 +372,40 @@ function renderTable(data) {
             scoreCell.textContent = "Not Taken";
             scoreCell.className = "not-taken";
         }
-        const badgeCell = row.insertCell();
-        const badge = document.createElement("span");
-        badge.className = "score-badge";
-        badge.textContent = result.weighted_score !== null && result.weighted_score !== undefined
-            ? result.weighted_score
-            : "—";
-        badgeCell.appendChild(badge);
-
         const auditCell = row.insertCell();
-        if (!result.result_id) {
-            auditCell.textContent = "—";
+        const answerOptions = Array.isArray(result.answer_options) ? result.answer_options : [];
+        const availableOptions = answerOptions.filter((option) => option.available);
+        if (!availableOptions.length) {
+            auditCell.textContent = result.result_id || answerOptions.length ? "Unavailable" : "—";
+            auditCell.className = "not-taken";
             return;
         }
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "answer-audit-button";
-        button.textContent = result.answer_available ? "See answers · Excel" : "Unavailable";
-        button.disabled = !result.answer_available;
-        button.title = result.answer_available
-            ? "Download the signed question-by-question answer audit"
-            : "Question-level answers were not retained for this older submission";
-        button.addEventListener("click", () => downloadScorecard(result));
-        auditCell.appendChild(button);
+        const selector = document.createElement("select");
+        selector.className = "answer-audit-select";
+        selector.setAttribute("aria-label", `Choose answer report for ${result.surname || result.admission_no}`);
+        const placeholder = document.createElement("option");
+        placeholder.value = "";
+        placeholder.textContent = "See answers…";
+        placeholder.selected = true;
+        selector.appendChild(placeholder);
+        availableOptions.forEach((option) => {
+            const choice = document.createElement("option");
+            choice.value = String(option.resultId);
+            choice.textContent = option.paperType === "periodic_test"
+                ? `Test ${option.testNumber} · Excel`
+                : "Exam · Excel";
+            selector.appendChild(choice);
+        });
+        selector.addEventListener("change", () => {
+            const resultId = Number(selector.value);
+            if (!Number.isSafeInteger(resultId) || resultId < 1) return;
+            selector.disabled = true;
+            downloadScorecard(result, resultId).finally(() => {
+                selector.value = "";
+                selector.disabled = false;
+            });
+        });
+        auditCell.appendChild(selector);
     });
 }
 
@@ -408,7 +429,7 @@ function resetFilters() {
     showStatus("");
 }
 
-async function downloadScorecard(row) {
+async function downloadScorecard(row, resultId) {
     if (!loadedContext) return;
     try {
         const query = new URLSearchParams({
@@ -417,7 +438,7 @@ async function downloadScorecard(row) {
             class: loadedContext.class,
             subject: loadedContext.subject
         });
-        const response = await fetch(`/admin/api/student-scorecard/${encodeURIComponent(row.result_id)}?${query}`);
+        const response = await fetch(`/admin/api/student-scorecard/${encodeURIComponent(resultId)}?${query}`);
         if (!response.ok) {
             const error = await response.json();
             throw new Error(error.message || "The answer audit could not be downloaded.");
@@ -666,7 +687,7 @@ async function exportToPDF(folderPromise = resolveReportDirectory(loadedContext)
         row.admission_no || "",
         row.surname || "",
         row.class || "",
-        row.score === null || row.score === undefined ? "" : `${row.score}/${row.total}`,
+        `${Number(row.continuous_assessment_score || 0)}/40`,
         row.weighted_score ?? "",
         row.result_id ? "" : "Not taken"
     ]);
@@ -676,7 +697,7 @@ async function exportToPDF(folderPromise = resolveReportDirectory(loadedContext)
             "Adm No",
             "Surname",
             "Class",
-            "Raw Score",
+            "CA (40)",
             `MCQ (${context.markSplit.mcqMarks})`,
             "Status"
         ]],

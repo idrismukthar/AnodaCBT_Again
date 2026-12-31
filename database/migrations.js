@@ -648,7 +648,129 @@ function createDatabaseMigrations({
     }
   }
 
-  return { ensureStaffSchema, ensureSubjectSchema, ensureCompletedExamsSchema, ensureActiveSessionsSchema, ensureAssessmentEvidenceSchema, ensureExamPapersSchema, ensureTermAwareExamSchema };
+  async function ensureStudentLifecycleSchema() {
+    await runDb("BEGIN IMMEDIATE");
+    try {
+      await runDb(`CREATE TABLE IF NOT EXISTS student_profiles (
+        admission_no TEXT PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'active'
+          CHECK(status IN ('active','withdrawn','graduated','inactive')),
+        m_name TEXT,
+        l_name TEXT,
+        url TEXT,
+        notes TEXT,
+        status_changed_at TEXT,
+        status_changed_by INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(admission_no) REFERENCES students(admission_no) ON UPDATE CASCADE,
+        FOREIGN KEY(status_changed_by) REFERENCES staff(id)
+      )`);
+      await runDb(`CREATE TABLE IF NOT EXISTS academic_sessions (
+        session_name TEXT PRIMARY KEY,
+        start_year INTEGER NOT NULL,
+        end_year INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'planned'
+          CHECK(status IN ('planned','active','concluded','archived')),
+        activated_at TEXT,
+        concluded_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+      await runDb(`CREATE TABLE IF NOT EXISTS academic_terms (
+        academic_session TEXT NOT NULL,
+        term TEXT NOT NULL CHECK(term IN ('First_term','Second_term','Third_term')),
+        status TEXT NOT NULL DEFAULT 'locked'
+          CHECK(status IN ('locked','active','concluded')),
+        starts_at TEXT,
+        concludes_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(academic_session, term),
+        FOREIGN KEY(academic_session) REFERENCES academic_sessions(session_name) ON DELETE CASCADE
+      )`);
+      await runDb(`CREATE TABLE IF NOT EXISTS student_enrollments (
+        admission_no TEXT NOT NULL,
+        academic_session TEXT NOT NULL,
+        class TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active'
+          CHECK(status IN ('active','promoted','withdrawn','graduated','repeated','manual_review')),
+        promoted_from TEXT,
+        source TEXT NOT NULL DEFAULT 'direct_registration'
+          CHECK(source IN ('direct_registration','promotion','migration','manual_assignment')),
+        effective_from TEXT,
+        effective_to TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(admission_no, academic_session),
+        FOREIGN KEY(admission_no) REFERENCES students(admission_no) ON UPDATE CASCADE ON DELETE RESTRICT,
+        FOREIGN KEY(academic_session) REFERENCES academic_sessions(session_name)
+      )`);
+      await runDb(`CREATE TABLE IF NOT EXISTS student_status_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        admission_no TEXT NOT NULL,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        academic_session TEXT,
+        reason TEXT,
+        actor_staff_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(admission_no) REFERENCES students(admission_no) ON UPDATE CASCADE,
+        FOREIGN KEY(academic_session) REFERENCES academic_sessions(session_name),
+        FOREIGN KEY(actor_staff_id) REFERENCES staff(id)
+      )`);
+      await runDb(`CREATE TABLE IF NOT EXISTS session_transition_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_session TEXT NOT NULL,
+        target_session TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'previewed'
+          CHECK(status IN ('previewed','confirmed','completed','failed')),
+        preview_json TEXT NOT NULL,
+        actor_staff_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        confirmed_at TEXT,
+        completed_at TEXT,
+        UNIQUE(source_session, target_session),
+        FOREIGN KEY(source_session) REFERENCES academic_sessions(session_name),
+        FOREIGN KEY(target_session) REFERENCES academic_sessions(session_name),
+        FOREIGN KEY(actor_staff_id) REFERENCES staff(id)
+      )`);
+
+      await runDb(`INSERT OR IGNORE INTO academic_sessions
+        (session_name,start_year,end_year,status,activated_at)
+        VALUES ('2026/2027',2026,2027,'active',CURRENT_TIMESTAMP)`);
+      await runDb(`INSERT OR IGNORE INTO academic_terms
+        (academic_session,term,status) VALUES
+        ('2026/2027','First_term','locked'),
+        ('2026/2027','Second_term','locked'),
+        ('2026/2027','Third_term','locked')`);
+      const studentColumns = await allDb("PRAGMA table_info(students)");
+      const studentColumnNames = new Set(studentColumns.map((column) => column.name));
+      const mNameExpression = studentColumnNames.has("m_name") ? "NULLIF(m_name,'')" : "NULL";
+      const lNameExpression = studentColumnNames.has("l_name") ? "NULLIF(l_name,'')" : "NULL";
+      const urlExpression = studentColumnNames.has("url") ? "NULLIF(url,'')" : "NULL";
+      await runDb(`INSERT OR IGNORE INTO student_profiles
+        (admission_no,status,m_name,l_name,url)
+        SELECT admission_no,'active',${mNameExpression},${lNameExpression},${urlExpression}
+        FROM students`);
+      await runDb(`INSERT OR IGNORE INTO student_enrollments
+        (admission_no,academic_session,class,status,source,effective_from)
+        SELECT admission_no,'2026/2027',class,'active','migration',CURRENT_TIMESTAMP
+        FROM students WHERE NULLIF(trim(class),'') IS NOT NULL`);
+      await runDb(`CREATE INDEX IF NOT EXISTS student_enrollments_session_class
+        ON student_enrollments(academic_session,class,status)`);
+      await runDb(`CREATE INDEX IF NOT EXISTS student_status_history_admission
+        ON student_status_history(admission_no,created_at)`);
+      await runDb("COMMIT");
+    } catch (error) {
+      try { await runDb("ROLLBACK"); } catch (rollbackError) {
+        console.error("Student lifecycle rollback failed:", rollbackError);
+      }
+      throw error;
+    }
+  }
+
+  return { ensureStaffSchema, ensureSubjectSchema, ensureCompletedExamsSchema, ensureActiveSessionsSchema, ensureAssessmentEvidenceSchema, ensureExamPapersSchema, ensureTermAwareExamSchema, ensureStudentLifecycleSchema };
 }
 
 module.exports = { createDatabaseMigrations };

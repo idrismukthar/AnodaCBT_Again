@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title><%= exam.subject %> | TLMPS Examination</title>
+  <title><%= exam.subject %> | TLMPS <%= assessmentLabel || "Examination" %></title>
   <link rel="stylesheet" href="/styles/tlmps-exam.css">
   <script>
     window.MathJax = {
@@ -34,12 +34,12 @@
   </script>
   <script id="MathJax-script" src="/mathjax/tex-mml-chtml.js"></script>
 </head>
-<body class="exam-page" oncontextmenu="return false;" oncopy="return false;" oncut="return false;">
+<body class="exam-page" data-assessment-type="<%= assessmentType || 'examination' %>" oncontextmenu="return false;" oncopy="return false;" oncut="return false;">
   <div class="exam-banner" role="banner">
     <div class="exam-banner-brand">
       <img src="/passports/tlmps_llogo.png" alt="TLMPS logo">
       <div>
-        <strong><%= exam.subject %></strong>
+        <strong><%= exam.subject %><% if (assessmentLabel) { %> · <%= assessmentLabel %><% } %></strong>
         <span><%= [student.surname, student.m_name, student.l_name].filter(Boolean).join(' ') %> · <%= student.class %> · <%= student.admission_no %></span>
       </div>
     </div>
@@ -79,7 +79,7 @@
       <span><kbd>P</kbd> Previous question</span>
       <span><kbd>F</kbd> Flag for review</span>
     </section>
-    <button class="end-exam-button" type="button" onclick="submitExam()">End exam</button>
+    <button class="end-exam-button" type="button" onclick="submitExam()">End <%= assessmentType === "periodic-test" ? "test" : "exam" %></button>
   </aside>
 
   <main class="exam-main">
@@ -157,14 +157,14 @@
       <p class="review-warning">Once submitted, you cannot change your answers.</p>
       <div class="modal-actions">
         <button type="button" class="control-quiet" onclick="closeReview()">Go back</button>
-        <button type="button" class="control-primary" onclick="processFinalScore()">Submit examination</button>
+        <button type="button" class="control-primary" onclick="processFinalScore()">Submit <%= assessmentType === "periodic-test" ? "test" : "examination" %></button>
       </div>
     </div>
   </div>
 
   <div id="submissionOverlay" class="submission-overlay" role="status" aria-live="assertive" aria-hidden="true">
     <div class="exam-modal-card">
-      <h2 id="submissionTitle">Submitting examination</h2>
+      <h2 id="submissionTitle">Submitting <%= assessmentType === "periodic-test" ? "periodic test" : "examination" %></h2>
       <p id="submissionMessage">Please keep this page open while your answers are submitted.</p>
       <p id="submissionAction" class="submission-action"></p>
     </div>
@@ -180,6 +180,10 @@
 
   <script src="/vendor/mathjs/math.js"></script>
   <script>
+    const isPeriodicTest = document.body.dataset.assessmentType === "periodic-test";
+    const saveAnswersUrl = isPeriodicTest ? "/periodic-test/api/save-answers" : "/api/save-answers";
+    const submitResultsUrl = isPeriodicTest ? "/periodic-test/submit-results" : "/submit-results";
+    const returnUrl = isPeriodicTest ? "/periodic-test" : "/dashboard";
     const examData = JSON.parse(document.getElementById("exam-data-bucket").textContent);
     const examUrl = new URL(window.location.href);
     if (!examData.paperId) examData.paperId = examUrl.searchParams.get("paperId");
@@ -332,7 +336,7 @@
       status.className = "exam-save-status pending";
       answerSavePromise = (answerSavePromise || Promise.resolve())
         .catch(() => null)
-        .then(() => fetch("/api/save-answers", {
+        .then(() => fetch(saveAnswersUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(progress)
@@ -449,7 +453,7 @@
       while (attempt < 12) {
         try {
           if (answerSavePromise) await answerSavePromise;
-          const response = await fetch("/submit-results", {
+          const response = await fetch(submitResultsUrl, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -463,13 +467,13 @@
           if (result.success) {
             localStorage.removeItem(storageKey);
             localStorage.removeItem(legacyStorageKey);
-            showSubmissionStatus("Submission successful", "Your answers have been recorded and the examination is complete.", "Opening the student dashboard...");
-            setTimeout(() => { window.location.href = "/dashboard"; }, 1200);
+            showSubmissionStatus("Submission successful", `Your answers have been recorded and the ${isPeriodicTest ? "test" : "examination"} is complete.`, "Returning to your assessments...");
+            setTimeout(() => { window.location.href = returnUrl; }, 1200);
             return;
           }
           if (response.status === 409) {
-            showSubmissionStatus("Examination already submitted", "A previous submission for this subject is already recorded.", "Opening the dashboard...");
-            setTimeout(() => { window.location.href = "/dashboard"; }, 3000);
+            showSubmissionStatus("Already submitted", `A previous submission for this ${isPeriodicTest ? "test" : "examination"} is already recorded.`, "Returning to your assessments...");
+            setTimeout(() => { window.location.href = returnUrl; }, 3000);
             return;
           }
           showSubmissionStatus("Submission failed", result.message || "The server could not record this examination.", result.action || "Restore the network connection, keep this page open, and retry.");

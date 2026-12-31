@@ -1,0 +1,362 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TLMPS | Student Registration</title>
+  <link rel="stylesheet" href="/styles/tlmps-admin.css">
+  <style>
+    .directory-class-tabs { margin: 0 0 16px; }
+    .directory-class-tabs .class-tab { white-space: nowrap; }
+    .admission-otp { display:flex; gap:9px; }
+    .admission-otp input { width:48px; min-width:0; height:52px; text-align:center; font-size:21px; font-weight:800; }
+    .admission-availability { min-height:20px; margin-top:7px; font-size:12px; font-weight:600; }
+    .admission-availability.error { color:var(--danger); }
+    .admission-availability.success { color:#15803d; }
+    .subject-picker { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+    .subject-option { display:flex; align-items:flex-start; gap:9px; min-height:42px; padding:10px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+    .subject-option input { margin-top:2px; }
+    .subject-option.locked { background:var(--lilac); }
+    .subject-option small { display:block; color:var(--muted); margin-top:2px; }
+    .subject-picker-empty { grid-column:1/-1; color:var(--muted); }
+    @media(max-width:760px){ .subject-picker { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <%- include("partials/admin_header", { user, current: "students", subtitle: "Student Management" }) %>
+  <main class="page-shell">
+    <section class="hero">
+      <div class="hero-content">
+        <h1>Student Registration</h1>
+        <p>Register students permanently, manage profiles and preserve academic history across sessions.</p>
+      </div>
+    </section>
+
+    <section class="stats-grid">
+      <div class="stat"><span class="stat-label">Registered</span><strong class="stat-value"><%= students.length %></strong></div>
+      <div class="stat"><span class="stat-label">Active</span><strong class="stat-value"><%= students.filter(s => s.status === "active").length %></strong></div>
+      <div class="stat"><span class="stat-label">Graduated / Withdrawn</span><strong class="stat-value"><%= students.filter(s => s.status === "graduated" || s.status === "withdrawn").length %></strong></div>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Register or Add Student</h2>
+      <form id="studentForm">
+        <div class="form-grid">
+          <div class="field full">
+            <label class="field-label">Admission number (5 digits) *</label>
+            <div class="admission-otp" id="admissionOtp" role="group" aria-label="Five digit admission number">
+              <% for (let digit = 0; digit < 5; digit++) { %>
+                <input class="field-input admission-digit" type="text" inputmode="numeric" pattern="[0-9]" maxlength="1" autocomplete="off" aria-label="Admission number digit <%= digit + 1 %>" required>
+              <% } %>
+            </div>
+            <input type="hidden" id="admissionNo" name="admission_no">
+            <p class="admission-availability" id="admissionAvailability" role="status" aria-live="polite"></p>
+          </div>
+          <div class="field"><label class="field-label" for="surname">Surname *</label><input class="field-input" id="surname" name="surname" maxlength="80" required></div>
+          <div class="field"><label class="field-label" for="middleName">Middle name</label><input class="field-input" id="middleName" name="m_name"></div>
+          <div class="field"><label class="field-label" for="firstName">First name</label><input class="field-input" id="firstName" name="first_name"></div>
+          <div class="field">
+            <label class="field-label" for="studentClass">Class *</label>
+            <select class="field-input" id="studentClass" name="class" required>
+              <% ["JSS1","JSS2","JSS3","SSS1","SSS2","SSS3"].forEach(c => { %><option value="<%= c %>"><%= c %></option><% }) %>
+            </select>
+          </div>
+          <div class="field full">
+            <label class="field-label">Subjects offered this session</label>
+            <div class="subject-picker" id="createSubjects"></div>
+          </div>
+          <div class="field full"><label class="field-label" for="notes">Administrative notes</label><textarea class="field-input" id="notes" name="notes" rows="3"></textarea></div>
+        </div>
+        <div class="form-actions"><button class="button button-cta" type="submit">Register Student</button></div>
+        <p id="formMessage" class="form-message" role="status"></p>
+      </form>
+    </section>
+
+    <section class="card">
+      <h2 class="section-title">Student Directory</h2>
+      <div class="filter-row">
+        <input id="studentSearch" class="field-input" type="search" placeholder="Search name or admission number">
+        <select id="statusFilter" class="field-input">
+          <option value="all">All statuses</option><option value="active">Active</option><option value="withdrawn">Withdrawn</option><option value="graduated">Graduated</option>
+        </select>
+      </div>
+      <div class="class-tabs directory-class-tabs" id="directoryClassTabs" role="group" aria-label="Filter students by class">
+        <button type="button" class="class-tab" data-class="all" aria-pressed="true">All classes</button>
+        <% ["JSS1","JSS2","JSS3","SSS1","SSS2","SSS3"].forEach(c => { %>
+          <button type="button" class="class-tab" data-class="<%= c %>" aria-pressed="false"><%= c %></button>
+        <% }) %>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Admission No.</th><th>Student</th><th>Class</th><th>Status</th><th>Actions</th></tr></thead>
+          <tbody id="studentRows">
+          <% students.forEach(student => { %>
+            <tr class="student-row" data-search="<%= `${student.admission_no} ${student.surname} ${student.m_name || ''} ${student.first_name || ''}`.toLowerCase() %>" data-class="<%= student.class %>" data-status="<%= student.status %>">
+              <td class="table-primary"><%= student.admission_no %></td>
+              <td><%= [student.surname,student.m_name,student.first_name].filter(Boolean).join(" ") %></td>
+              <td><span class="pill"><%= student.class %></span></td>
+              <td><span class="pill <%= student.status %>"><%= student.status %></span></td>
+              <td>
+                <div class="table-actions">
+                  <button class="button button-quiet button-small view-student" type="button" data-admission="<%= student.admission_no %>">View / Edit</button>
+                  <% if (user.role === "superadmin") { %>
+                    <% if (student.status !== "withdrawn") { %><button class="button button-danger button-small status-student" type="button" data-admission="<%= student.admission_no %>" data-status="withdrawn">Withdraw</button><% } %>
+                    <% if (student.status !== "graduated") { %><button class="button button-primary button-small status-student" type="button" data-admission="<%= student.admission_no %>" data-status="graduated">Graduate</button><% } %>
+                  <% } %>
+                </div>
+              </td>
+            </tr>
+          <% }) %>
+          </tbody>
+        </table>
+      </div>
+      <p id="directoryMessage" class="form-message" role="status"></p>
+    </section>
+  </main>
+
+  <dialog id="studentDialog" class="admin-dialog">
+    <form id="editStudentForm" method="dialog">
+      <h2 class="section-title">Student Profile</h2>
+      <input type="hidden" id="editAdmission">
+      <div class="form-grid">
+        <div class="field"><label class="field-label">Admission number</label><input class="field-input" id="editAdmissionDisplay" readonly></div>
+        <div class="field"><label class="field-label" for="editSurname">Surname</label><input class="field-input" id="editSurname"></div>
+        <div class="field"><label class="field-label" for="editMiddle">Middle name</label><input class="field-input" id="editMiddle"></div>
+        <div class="field"><label class="field-label" for="editFirst">First name</label><input class="field-input" id="editFirst"></div>
+        <div class="field"><label class="field-label" for="editClass">Class</label><select class="field-input" id="editClass"><% ["JSS1","JSS2","JSS3","SSS1","SSS2","SSS3"].forEach(c => { %><option value="<%= c %>"><%= c %></option><% }) %></select></div>
+        <div class="field full">
+          <label class="field-label">Subjects offered this session</label>
+          <div class="subject-picker" id="editSubjects"></div>
+        </div>
+        <div class="field full"><label class="field-label" for="editNotes">Notes</label><textarea class="field-input" id="editNotes" rows="3"></textarea></div>
+      </div>
+      <div id="studentHistory" class="helper"></div>
+      <div class="form-actions"><button class="button button-quiet" type="button" id="closeDialog">Close</button><button class="button button-cta" type="submit">Save Changes</button></div>
+    </form>
+  </dialog>
+
+  <script>
+    const form = document.getElementById("studentForm");
+    const message = document.getElementById("formMessage");
+    let editSelectedSubjects = [];
+    const admissionDigits = Array.from(document.querySelectorAll(".admission-digit"));
+    const admissionInput = document.getElementById("admissionNo");
+    const admissionAvailability = document.getElementById("admissionAvailability");
+    let admissionIsAvailable = false;
+    let availabilityRequest = 0;
+
+    function updateAdmissionValue() {
+      admissionInput.value = admissionDigits.map(input => input.value).join("");
+    }
+
+    function setAdmissionAvailability(text, state = "") {
+      admissionAvailability.textContent = text;
+      admissionAvailability.className = `admission-availability${state ? ` ${state}` : ""}`;
+    }
+
+    async function checkAdmissionAvailability() {
+      updateAdmissionValue();
+      admissionIsAvailable = false;
+      const admissionNo = admissionInput.value;
+      const requestId = ++availabilityRequest;
+      if (!/^\d{5}$/.test(admissionNo)) {
+        setAdmissionAvailability(admissionNo ? "Enter all 5 digits." : "");
+        return;
+      }
+      setAdmissionAvailability("Checking admission number…");
+      try {
+        const response = await fetch(`/admin/api/admission-number/${encodeURIComponent(admissionNo)}`);
+        const data = await response.json();
+        if (requestId !== availabilityRequest) return;
+        if (!response.ok || !data.success) {
+          setAdmissionAvailability(data.message || "Could not verify this admission number.", "error");
+          return;
+        }
+        admissionIsAvailable = data.available;
+        setAdmissionAvailability(
+          data.available ? "This admission number is available." : "This admission number has already been used.",
+          data.available ? "success" : "error"
+        );
+      } catch (error) {
+        if (requestId !== availabilityRequest) return;
+        setAdmissionAvailability("Could not verify the admission number. Check your connection.", "error");
+      }
+    }
+
+    admissionDigits.forEach((input, index) => {
+      input.addEventListener("input", () => {
+        input.value = input.value.replace(/\D/g, "").slice(-1);
+        updateAdmissionValue();
+        if (input.value && index < admissionDigits.length - 1) admissionDigits[index + 1].focus();
+        checkAdmissionAvailability();
+      });
+      input.addEventListener("keydown", event => {
+        if (event.key === "Backspace" && !input.value && index > 0) admissionDigits[index - 1].focus();
+        if (event.key === "ArrowLeft" && index > 0) admissionDigits[index - 1].focus();
+        if (event.key === "ArrowRight" && index < admissionDigits.length - 1) admissionDigits[index + 1].focus();
+      });
+      input.addEventListener("paste", event => {
+        const pasted = event.clipboardData.getData("text").replace(/\D/g, "").slice(0, 5);
+        if (!pasted) return;
+        event.preventDefault();
+        pasted.split("").forEach((digit, digitIndex) => { admissionDigits[digitIndex].value = digit; });
+        admissionDigits[Math.min(pasted.length, admissionDigits.length) - 1].focus();
+        checkAdmissionAvailability();
+      });
+    });
+
+    async function loadStudentSubjects(containerId, studentClass, selectedSubjects = null) {
+      const level = studentClass.startsWith("JSS") ? "JSS" : "SSS";
+      const response = await fetch(`/admin/api/subjects?class=${encodeURIComponent(studentClass)}`);
+      const data = await response.json();
+      const container = document.getElementById(containerId);
+      container.innerHTML = "";
+      if (!response.ok || !data.success) {
+        container.innerHTML = '<p class="subject-picker-empty">Subjects could not be loaded.</p>';
+        return;
+      }
+      if (!data.subjects.length) {
+        container.innerHTML = '<p class="subject-picker-empty">No subjects have been registered for this class level.</p>';
+        return;
+      }
+      const selected = selectedSubjects ? new Set(selectedSubjects.map(value => String(value).toLocaleLowerCase())) : null;
+      data.subjects.forEach(subject => {
+        const isSeniorCore = level === "SSS" && Number(subject.unit_weight) === 3;
+        let shouldCheck = false;
+        if (isSeniorCore) {
+          shouldCheck = true;
+        } else if (level === "JSS" && selected === null) {
+          shouldCheck = true;
+        } else if (selected) {
+          shouldCheck = selected.has(String(subject.name).toLocaleLowerCase());
+        }
+        const label = document.createElement("label");
+        label.className = `subject-option${isSeniorCore ? " locked" : ""}`;
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.name = "subjects";
+        input.value = subject.name;
+        input.checked = shouldCheck;
+        input.disabled = isSeniorCore;
+        label.appendChild(input);
+        const copy = document.createElement("span");
+        copy.textContent = subject.name;
+        if (level === "SSS") {
+          const units = document.createElement("small");
+          units.textContent = isSeniorCore ? `${subject.unit_weight} units · required` : `${subject.unit_weight || 1} units`;
+          copy.appendChild(units);
+        }
+        label.appendChild(copy);
+        container.appendChild(label);
+      });
+    }
+
+    function selectedSubjectNames(containerId) {
+      return Array.from(document.querySelectorAll(`#${containerId} input[name="subjects"]:checked`))
+        .map(input => input.value);
+    }
+
+    async function selectCreateClass(studentClass) {
+      await loadStudentSubjects("createSubjects", studentClass);
+    }
+
+    document.getElementById("studentClass").addEventListener("change", event => {
+      selectCreateClass(event.target.value);
+    });
+    selectCreateClass(document.getElementById("studentClass").value);
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      updateAdmissionValue();
+      if (!/^\d{5}$/.test(admissionInput.value)) {
+        setAdmissionAvailability("Admission number must contain exactly 5 digits.", "error");
+        admissionDigits[0].focus();
+        return;
+      }
+      if (!admissionIsAvailable) {
+        setAdmissionAvailability("Enter an unused 5-digit admission number before registering.", "error");
+        return;
+      }
+      const formData = Object.fromEntries(new FormData(form));
+      formData.subjects = selectedSubjectNames("createSubjects");
+      const response = await fetch("/admin/students", { method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify(formData) });
+      const data = await response.json();
+      message.textContent = data.message;
+      if (data.success) setTimeout(() => location.reload(), 500);
+    });
+    function filterStudents() {
+      const search = document.getElementById("studentSearch").value.toLowerCase();
+      const studentClass = document.querySelector("#directoryClassTabs .class-tab[aria-pressed='true']").dataset.class;
+      const status = document.getElementById("statusFilter").value;
+      document.querySelectorAll(".student-row").forEach(row => {
+        row.hidden = !(row.dataset.search.includes(search) &&
+          (studentClass === "all" || row.dataset.class === studentClass) &&
+          (status === "all" || row.dataset.status === status));
+      });
+    }
+    ["studentSearch","statusFilter"].forEach(id => document.getElementById(id).addEventListener("input", filterStudents));
+    document.querySelectorAll("#directoryClassTabs .class-tab").forEach(tab => {
+      tab.addEventListener("click", () => {
+        document.querySelectorAll("#directoryClassTabs .class-tab").forEach(option => {
+          option.setAttribute("aria-pressed", String(option === tab));
+        });
+        filterStudents();
+      });
+    });
+
+    const dialog = document.getElementById("studentDialog");
+    document.querySelectorAll(".view-student").forEach(button => button.addEventListener("click", async () => {
+      const admission = button.dataset.admission;
+      const response = await fetch(`/admin/students/${encodeURIComponent(admission)}`);
+      const data = await response.json();
+      if (!data.success) return;
+      const student = data.student;
+      document.getElementById("editAdmission").value = admission;
+      document.getElementById("editAdmissionDisplay").value = admission;
+      document.getElementById("editSurname").value = student.surname || "";
+      document.getElementById("editMiddle").value = student.m_name || "";
+      document.getElementById("editFirst").value = student.first_name || "";
+      editSelectedSubjects = student.subjects || [];
+      document.getElementById("editClass").value = student.class || "JSS1";
+      await loadStudentSubjects("editSubjects", student.class || "JSS1", editSelectedSubjects);
+      document.getElementById("editNotes").value = student.notes || "";
+      document.getElementById("studentHistory").textContent = (student.enrollments || []).map(e => `${e.academic_session}: ${e.class} (${e.status})`).join(" · ") || "No session history recorded.";
+      dialog.showModal();
+    }));
+    document.getElementById("editClass").addEventListener("change", async event => {
+      editSelectedSubjects = selectedSubjectNames("editSubjects");
+      await loadStudentSubjects("editSubjects", event.target.value, editSelectedSubjects);
+    });
+    document.getElementById("closeDialog").addEventListener("click", () => dialog.close());
+    document.getElementById("editStudentForm").addEventListener("submit", async event => {
+      event.preventDefault();
+      const admission = document.getElementById("editAdmission").value;
+      const response = await fetch(`/admin/students/${encodeURIComponent(admission)}`, {
+        method:"PUT",
+        headers:{ "Content-Type":"application/json" },
+        body:JSON.stringify({
+          surname:document.getElementById("editSurname").value,
+          m_name:document.getElementById("editMiddle").value,
+          first_name:document.getElementById("editFirst").value,
+          class:document.getElementById("editClass").value,
+          subjects:selectedSubjectNames("editSubjects"),
+          notes:document.getElementById("editNotes").value
+        })
+      });
+      const data = await response.json();
+      document.getElementById("directoryMessage").textContent = data.message;
+      if (data.success) setTimeout(() => location.reload(), 500);
+    });
+    document.querySelectorAll(".status-student").forEach(button => button.addEventListener("click", async () => {
+      const reason = window.prompt(`Reason for changing student status to ${button.dataset.status}:`, "");
+      if (reason === null) return;
+      const response = await fetch(`/admin/students/${encodeURIComponent(button.dataset.admission)}/status`, {
+        method:"POST", headers:{ "Content-Type":"application/json" }, body:JSON.stringify({ status:button.dataset.status, reason })
+      });
+      const data = await response.json();
+      document.getElementById("directoryMessage").textContent = data.message;
+      if (data.success) setTimeout(() => location.reload(), 500);
+    }));
+  </script>
+</body>
+</html>

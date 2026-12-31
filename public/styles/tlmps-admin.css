@@ -358,6 +358,10 @@ tbody tr:hover { background: #faf8fd; }
 .rescue-identity > span { color: var(--muted); font-size: 11px; }
 .rescue-exam-row { padding-top: 8px; margin-top: 8px; border-top: 1px solid var(--border); color: var(--slate-mid); font-size: 12px; }
 .rescue-exam-row > span { min-width: 0; overflow-wrap: anywhere; }
+.rescue-paper-details { display: grid; justify-items: start; gap: 5px; }
+.rescue-paper-type { padding: 3px 7px; border-radius: 999px; font-size: 9px; font-weight: 800; line-height: 1.2; }
+.rescue-paper-type.exam { color: var(--purple-mid); background: var(--purple-light); }
+.rescue-paper-type.test { color: #166534; background: var(--mint); }
 .content-card { min-width: 0; }
 .control-grid {
   display: grid;

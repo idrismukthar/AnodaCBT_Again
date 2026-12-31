@@ -44,8 +44,10 @@ const { registerAdminAuditRoutes } = require("./routes/admin-audit.routes");
 const { registerExamStartRoutes } = require("./routes/exam-start.routes");
 const { registerAdminResultsRoutes } = require("./routes/admin-results.routes");
 const { registerNewSetterRoutes } = require("./routes/new-setter.routes");
+const { registerPeriodicTestRoutes } = require("./routes/periodic-test.routes");
 const { registerSetterDraftRoutes } = require("./routes/setter-drafts.routes");
 const { registerExamManagementRoutes } = require("./routes/exam-management.routes");
+const { registerStudentManagementRoutes } = require("./routes/student-management.routes");
 const { createExamPaperService } = require("./services/exam-paper.service");
 const {
   createScorecardSigning,
@@ -517,6 +519,7 @@ const {
   ensureAssessmentEvidenceSchema,
   ensureExamPapersSchema,
   ensureTermAwareExamSchema,
+  ensureStudentLifecycleSchema,
 } = createDatabaseMigrations({
   allDb,
   getDb,
@@ -1265,6 +1268,10 @@ registerQuestionBankPaperRoutes({
   deleteExamPaperRecord,
   projectRoot: PROJECT_ROOT,
 });
+registerStudentManagementRoutes({
+  app, db, allDb, getDb, runDb, requireStaff, requireStaffPage,
+  requireSuperadmin, requireSuperadminPage, subjectLevelForClass,
+});
 registerAdminManagementRoutes({
   app, db, requireStaff, requireStaffPage, requireSuperadmin, requireSuperadminPage,
   getDb, allDb, runDb, logStaffActivity, setStaffSessionUser,
@@ -1324,6 +1331,24 @@ registerAdminResultsRoutes({
   scorecardDifferences, scorecardUpload, ExcelJS, path,
 });
 
+registerPeriodicTestRoutes({
+  app,
+  allDb,
+  getDb,
+  runDb,
+  db,
+  requireSuperadmin,
+  subjectNamesMatch,
+  subjectLevelForClass,
+  getAcademicSessions,
+  getCurrentAcademicSession,
+  createPaperSnapshot,
+  secureShuffle,
+  remapShuffledOptions,
+  logAttemptEvent,
+  finalizeExamAttempt,
+});
+
 app.get("/teacher-logout", (req, res) => {
   req.session.destroy(() => res.redirect("/teacher"));
 });
@@ -1362,6 +1387,7 @@ ensureStaffSchema()
   .then(() => ensureExamPapersSchema())
   .then(() => ensureTermAwareExamSchema())
   .then(() => ensureActiveSessionsSchema())
+  .then(() => ensureStudentLifecycleSchema())
   .then(() => ensureExamAttemptIdentitySchema({ allDb, runDb }))
   .then(async () => {
     const now = Date.now();

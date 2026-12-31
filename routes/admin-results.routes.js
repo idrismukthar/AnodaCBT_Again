@@ -22,7 +22,12 @@ function registerAdminResultsRoutes({
   ExcelJS,
   path,
 }) {
-  async function getReportPaperContext({ academicSession, term, studentClass, subject }) {
+  async function getReportPaperContext({
+    academicSession,
+    term,
+    studentClass,
+    subject,
+  }) {
     let normalizedSession;
     try {
       normalizedSession = normalizeAcademicSession(academicSession);
@@ -78,7 +83,7 @@ function registerAdminResultsRoutes({
        WHERE paper_id = ? ORDER BY id DESC LIMIT 1`,
       [paper.paper_id]
     );
-    const configuredQuestionCount = rule && Number.isSafeInteger(Number(rule.question_count))
+    const configuredQuestionCount = Number.isSafeInteger(Number(rule?.question_count))
       ? Math.min(Number(rule.question_count), questions.length)
       : questions.length;
     const examMaximumMarks = calculateMaximumMarks(questions.slice(0, configuredQuestionCount));
@@ -110,10 +115,58 @@ function registerAdminResultsRoutes({
         REPORT_RESULTS_FOR_PAPER_QUERY,
         [
           String(req.query.subject).trim(),
+          context.academicSession,
+          String(req.query.term || ""),
+          String(req.query.subject).trim(),
           context.paper?.paper_id || null,
           String(req.query.class),
         ]
       );
+      const answerRows = await allDb(
+        `SELECT audit_result.id AS result_id,
+                audit_result.admission_no,
+                CASE WHEN test_paper.paper_id IS NULL THEN 'examination' ELSE 'periodic_test' END AS paper_type,
+                test_paper.test_number,
+                CASE
+                  WHEN audit_result.answer_details IS NOT NULL
+                   AND audit_result.integrity_signature IS NOT NULL THEN 1
+                  ELSE 0
+                END AS answer_available
+         FROM results AS audit_result
+         LEFT JOIN exam_papers AS exam_paper
+           ON exam_paper.paper_id = audit_result.paper_id
+         LEFT JOIN periodic_test_papers AS test_paper
+           ON test_paper.paper_id = audit_result.paper_id
+         WHERE audit_result.class = ?
+           AND audit_result.subject = ? COLLATE NOCASE
+           AND COALESCE(test_paper.academic_session, exam_paper.academic_session) = ?
+           AND COALESCE(test_paper.term, exam_paper.term, audit_result.paper_term) = ?
+           AND (exam_paper.paper_id IS NOT NULL OR test_paper.paper_id IS NOT NULL)
+         ORDER BY CASE WHEN test_paper.paper_id IS NULL THEN 0 ELSE 1 END,
+                  test_paper.test_number,
+                  audit_result.id`,
+        [
+          String(req.query.class),
+          String(req.query.subject).trim(),
+          context.academicSession,
+          String(req.query.term || ""),
+        ]
+      );
+      const answerOptionsByAdmission = new Map();
+      answerRows.forEach((answerRow) => {
+        if (!answerOptionsByAdmission.has(answerRow.admission_no)) {
+          answerOptionsByAdmission.set(answerRow.admission_no, []);
+        }
+        answerOptionsByAdmission.get(answerRow.admission_no).push({
+          resultId: answerRow.result_id,
+          paperType: answerRow.paper_type,
+          testNumber: answerRow.test_number,
+          available: Boolean(answerRow.answer_available),
+        });
+      });
+      rows.forEach((row) => {
+        row.answer_options = answerOptionsByAdmission.get(row.admission_no) || [];
+      });
       return res.json({
         success: true,
         rows,
@@ -152,11 +205,14 @@ function registerAdminResultsRoutes({
     try {
       const result = await getDb(
         `SELECT r.*, s.surname AS student_surname,
-                p.academic_session AS paper_academic_session,
-                p.term AS paper_term_from_paper
+                COALESCE(test_paper.academic_session, exam_paper.academic_session) AS paper_academic_session,
+                COALESCE(test_paper.term, exam_paper.term) AS paper_term_from_paper,
+                CASE WHEN test_paper.paper_id IS NULL THEN 'examination' ELSE 'periodic_test' END AS paper_type,
+                test_paper.test_number
          FROM results AS r
          LEFT JOIN students AS s ON s.admission_no = r.admission_no
-         LEFT JOIN exam_papers AS p ON p.paper_id = r.paper_id
+         LEFT JOIN exam_papers AS exam_paper ON exam_paper.paper_id = r.paper_id
+         LEFT JOIN periodic_test_papers AS test_paper ON test_paper.paper_id = r.paper_id
          WHERE r.id = ?`,
         [resultId]
       );
@@ -204,7 +260,7 @@ function registerAdminResultsRoutes({
         admissionNo: result.admission_no,
         studentName,
         studentClass: result.class,
-        term: result.paper_term || "",
+        term: result.paper_term || result.paper_term_from_paper || "",
         subject: result.subject,
         paperFilename: result.paper_filename || "",
         submittedAt: result.timestamp,
@@ -225,7 +281,10 @@ function registerAdminResultsRoutes({
       const workbook = new ExcelJS.Workbook();
       workbook.creator = "TLMPS Examination System";
       workbook.subject = "Student answer audit";
-      workbook.title = `${studentName} ${result.class} ${requestedTerm} ${result.subject} exam`;
+      const paperLabel = result.paper_type === "periodic_test"
+        ? `Periodic Test ${result.test_number}`
+        : "Examination";
+      workbook.title = `${studentName} ${result.class} ${requestedTerm} ${result.subject} ${paperLabel}`;
       const answersSheet = workbook.addWorksheet("Answers");
       answersSheet.addRow(SCORECARD_HEADERS);
       answersSheet.addRows(details.answers);
@@ -301,7 +360,9 @@ function registerAdminResultsRoutes({
         safePart(result.class),
         safePart(requestedTerm),
         safePart(result.subject),
-        "exam.xlsx",
+        result.paper_type === "periodic_test"
+          ? `test_${safePart(result.test_number)}.xlsx`
+          : "exam.xlsx",
       ].join("_");
       const file = await workbook.xlsx.writeBuffer();
       res.set({
@@ -575,7 +636,14 @@ function registerAdminResultsRoutes({
       }
       const rows = await allDb(
         REPORT_RESULTS_FOR_PAPER_QUERY,
-        [context.paper.subject, context.paper.paper_id, context.paper.class]
+        [
+          context.paper.subject,
+          context.academicSession,
+          context.paper.term,
+          context.paper.subject,
+          context.paper.paper_id,
+          context.paper.class,
+        ]
       );
   
       const workbook = new ExcelJS.Workbook();
@@ -596,7 +664,7 @@ function registerAdminResultsRoutes({
         sheet.addRow({
           admission_no: student.admission_no,
           surname: student.surname,
-          ca: "",
+          ca: student.continuous_assessment_score,
           mcq: student.weighted_score ?? "",
           theory: "",
           total: { formula: `SUM(C${rowNumber}:E${rowNumber})` },

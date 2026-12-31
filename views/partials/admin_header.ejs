@@ -15,6 +15,10 @@
   <p class="sidebar-section-label">Workspace</p>
   <nav class="main-nav" aria-label="Administration">
     <% if (user.role === "superadmin") { %>
+      <a class="nav-link" href="/admin/sessions" title="Academic Sessions" aria-label="Academic Sessions" <%= current === "sessions" ? 'aria-current="page"' : "" %>>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
+        <span>Academic Sessions</span>
+      </a>
       <a class="nav-link" href="/admin" title="Exam Control" aria-label="Exam Control" <%= current === "control" ? 'aria-current="page"' : "" %>>
         <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>
         <span>Exam Control</span>
@@ -40,13 +44,21 @@
         <span>Audit trail</span>
       </a>
     <% } %>
+    <a class="nav-link" href="/admin/students" title="Student Registration" aria-label="Student Registration" <%= current === "students" ? 'aria-current="page"' : "" %>>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M3 21a6 6 0 0 1 12 0M17 8h5M19.5 5.5v5"/></svg>
+      <span>Student Registration</span>
+    </a>
     <a class="nav-link" href="/question-bank" title="Question bank" aria-label="Question bank" <%= current === "question-bank" ? 'aria-current="page"' : "" %>>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v16H6.5A2.5 2.5 0 0 0 4 21z"/><path d="M4 5.5v13A2.5 2.5 0 0 1 6.5 16H20M8 7h8M8 10h6"/></svg>
       <span>Question bank</span>
     </a>
-    <a class="nav-link" href="/setter" title="Question Setter" aria-label="Question Setter" <%= current === "setter" ? 'aria-current="page"' : "" %>>
+    <a class="nav-link" href="/setter" title="Examination Question Setter" aria-label="Examination Question Setter" <%= current === "setter" ? 'aria-current="page"' : "" %>>
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5 5 5M4 20l4.5-1 10.7-10.7a2.1 2.1 0 0 0-3-3L5.5 16z"/><path d="M13 20h7"/></svg>
-      <span>Question Setter</span>
+      <span>Examination Question Setter</span>
+    </a>
+    <a class="nav-link" href="/periodic-test/setter" title="Periodic Test Setter" aria-label="Periodic Test Setter" <%= current === "periodic-test-setter" ? 'aria-current="page"' : "" %>>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 9h8M8 13h5M8 17h3"/></svg>
+      <span>Periodic Test Setter</span>
     </a>
     <a class="nav-link" href="/staff/account" title="My Account" aria-label="My Account" <%= current === "account" ? 'aria-current="page"' : "" %>>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>

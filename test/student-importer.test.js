@@ -83,7 +83,7 @@ test("full replacement preview reports missing workbooks and blocks any write", 
   }
 });
 
-test("selected-class import replaces only those class rows and preserves schema", async () => {
+test("selected-class import upserts identities and preserves unlisted class rows", async () => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), "student-import-"));
   const backupDirectory = fs.mkdtempSync(path.join(os.tmpdir(), "student-backup-"));
   const { db, all, run } = await createDatabase();
@@ -105,10 +105,11 @@ test("selected-class import replaces only those class rows and preserves schema"
     assert.equal(fs.existsSync(backupPath), true);
     const report = await applyImport(db, data, preview);
     assert.equal(report.importedCount, 1);
-    assert.equal(report.replacedCount, 1);
+    assert.equal(report.replacedCount, 0);
     assert.deepEqual(
       await all("SELECT admission_no, class FROM students ORDER BY admission_no"),
       [
+        { admission_no: "J1-1", class: "JSS1" },
         { admission_no: "J1-2", class: "JSS1" },
         { admission_no: "S2-1", class: "SSS2" },
       ]

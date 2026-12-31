@@ -31,6 +31,7 @@ function registerNewSetterRoutes({
   app.get("/setter", requireStaffPage, (req, res) => {
       res.render("new-setter", {
         user: req.session.teacher,
+        assessmentType: "examination",
         bulkMode: req.session.teacher.role === "superadmin" && req.query.mode === "bulk",
         academicSessions: getAcademicSessions(),
         currentAcademicSession: getCurrentAcademicSession(),
@@ -49,6 +50,16 @@ function registerNewSetterRoutes({
     app.get("/setter/new", requireStaffPage, (req, res) => {
       res.render("new-setter", {
         user: req.session.teacher,
+        assessmentType: "examination",
+        academicSessions: getAcademicSessions(),
+        currentAcademicSession: getCurrentAcademicSession(),
+      });
+    });
+
+    app.get("/periodic-test/setter", requireStaffPage, (req, res) => {
+      res.render("new-setter", {
+        user: req.session.teacher,
+        assessmentType: "periodic-test",
         academicSessions: getAcademicSessions(),
         currentAcademicSession: getCurrentAcademicSession(),
       });
@@ -433,9 +444,12 @@ function registerNewSetterRoutes({
     
     app.post("/setter/new/api/publish", requireStaff, async (req, res) => {
       try {
+        const isPeriodicTest = req.body.assessmentType === "periodic-test";
+        const maximumMark = isPeriodicTest ? 40 : 60;
         const questionsAvailable = Array.isArray(req.body.questions) ? req.body.questions : [];
         const questionsPerStudent = Number(req.body.questionsPerStudent);
         const totalMark = Number(req.body.totalMark);
+        const testNumber = Number(req.body.testNumber);
         if (!questionsAvailable.length || questionsAvailable.length > 500) {
           return res.status(400).json({ success: false, message: "Add between 1 and 500 valid questions." });
         }
@@ -448,12 +462,12 @@ function registerNewSetterRoutes({
           });
         }
         const totalCents = Math.round(totalMark * 100);
-        if (!Number.isFinite(totalMark) || totalMark <= 0 || totalMark > 60 ||
+        if (!Number.isFinite(totalMark) || totalMark <= 0 || totalMark > maximumMark ||
             totalCents % questionsPerStudent !== 0) {
           return res.status(400).json({
             success: false,
             code: "MARK_NOT_DIVISIBLE",
-            message: "The total mark must be from 0.01 to 60 and divide exactly among the questions.",
+            message: `The total mark must be from 0.01 to ${maximumMark} and divide exactly among the questions.`,
           });
         }
     
@@ -485,6 +499,94 @@ function registerNewSetterRoutes({
         const studentClass = String(req.body.className || "").trim();
         const subject = String(req.body.subject || "").trim();
         const duration = Number(req.body.duration);
+        if (isPeriodicTest) {
+          if (!Number.isSafeInteger(testNumber) || testNumber < 1) {
+            return res.status(400).json({ success: false, message: "Test number must be a positive whole number." });
+          }
+          let normalizedSession;
+          try {
+            normalizedSession = normalizeAcademicSession(academicSession);
+          } catch (error) {
+            return res.status(400).json({ success: false, message: error.message });
+          }
+          if (!["First_term", "Second_term", "Third_term"].includes(term) ||
+              !subjectLevelForClass(studentClass) || !subjectNameIsValid(subject) ||
+              !Number.isSafeInteger(duration) || duration < 1 || duration > 300) {
+            return res.status(400).json({ success: false, message: "Choose valid test details and a duration between 1 and 300 minutes." });
+          }
+          const registeredSubject = await getDb(
+            `SELECT 1 FROM subject_catalog WHERE name = ? COLLATE NOCASE AND level_category = ?`,
+            [subject, subjectLevelForClass(studentClass)]
+          );
+          if (!registeredSubject) {
+            return res.status(400).json({ success: false, message: "Choose a subject registered for the selected class." });
+          }
+          const existingTest = await getDb(
+            `SELECT paper_id, is_active FROM periodic_test_papers
+             WHERE academic_session = ? AND term = ? AND class = ?
+               AND subject = ? COLLATE NOCASE AND test_number = ?`,
+            [normalizedSession, term, studentClass, subject, testNumber]
+          );
+          if (existingTest?.is_active) {
+            return res.status(409).json({ success: false, message: "Deactivate this periodic test before editing it." });
+          }
+          if (existingTest) {
+            const existingAttempt = await getDb(
+              `SELECT 1 FROM exam_attempts WHERE paper_id = ?
+               UNION ALL SELECT 1 FROM results WHERE paper_id = ? LIMIT 1`,
+              [existingTest.paper_id, existingTest.paper_id]
+            );
+            if (existingAttempt) {
+              return res.status(409).json({ success: false, message: "This periodic test already has student attempts or results and can no longer be edited." });
+            }
+          }
+          const paperId = existingTest?.paper_id || crypto.randomUUID();
+          const status = req.session.teacher.role === "superadmin" ? "approved" : "submitted_for_review";
+          await runDb(
+            `INSERT INTO periodic_test_papers
+             (paper_id, academic_session, term, class, subject, test_number, duration_minutes,
+              maximum_marks, questions_per_student, shuffle_questions, shuffle_options,
+              questions_json, lifecycle_status, is_active, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, CURRENT_TIMESTAMP)
+             ON CONFLICT(academic_session, term, class, subject, test_number) DO UPDATE SET
+               duration_minutes = excluded.duration_minutes,
+               maximum_marks = excluded.maximum_marks,
+               questions_per_student = excluded.questions_per_student,
+               shuffle_questions = excluded.shuffle_questions,
+               shuffle_options = excluded.shuffle_options,
+               questions_json = excluded.questions_json,
+               lifecycle_status = excluded.lifecycle_status,
+               is_active = 0,
+               updated_at = CURRENT_TIMESTAMP`,
+            [
+              paperId, normalizedSession, term, studentClass, subject.trim(), testNumber,
+              duration, totalCents / 100, questionsPerStudent,
+              req.body.shuffleQuestions ? 1 : 0, req.body.shuffleOptions ? 1 : 0,
+              JSON.stringify(normalized), status,
+            ]
+          );
+          if (Number.isSafeInteger(Number(req.body.draftId))) {
+            await runDb(
+              `UPDATE new_setter_drafts
+               SET status = 'published', updated_at = CURRENT_TIMESTAMP
+               WHERE id = ?`,
+              [Number(req.body.draftId)]
+            );
+          }
+          return res.status(201).json({
+            success: true,
+            paperId,
+            questionsAvailable: normalized.length,
+            questionsPerStudent,
+            totalMark,
+            marksPerQuestion,
+            assessmentType: "periodic-test",
+            testNumber,
+            message: status === "approved"
+              ? "Periodic test saved. Activate it from Periodic Test Management when students are ready."
+              : "Periodic test submitted for review.",
+          });
+        }
         const paper = await persistExamPaperWithSubjectCheck({
           academicSession,
           term,
@@ -550,6 +652,7 @@ function registerNewSetterRoutes({
       const questionsAvailable = Number(req.body.questionsAvailable);
       const questionsPerStudent = Number(req.body.questionsPerStudent);
       const totalMark = Number(req.body.totalMark);
+      const maximumMark = req.body.assessmentType === "periodic-test" ? 40 : 60;
       const randomize = req.body.randomize === true || req.body.randomize === "yes";
       const shuffleQuestions = randomize &&
         (req.body.shuffleQuestions === true || req.body.shuffleQuestions === "yes");
@@ -559,7 +662,8 @@ function registerNewSetterRoutes({
         const configuration = validateNewSetterConfiguration(
           questionsAvailable,
           questionsPerStudent,
-          totalMark
+          totalMark,
+          maximumMark
         );
         return res.json({
           success: true,

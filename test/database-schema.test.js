@@ -26,11 +26,18 @@ test("base schema initialization is repeatable and creates application tables", 
       "staff",
       "results",
       "exam_papers",
+      "periodic_test_papers",
       "exam_attempts",
       "question_banks",
       "questions",
       "new_setter_drafts",
       "application_secrets",
+      "student_profiles",
+      "academic_sessions",
+      "academic_terms",
+      "student_enrollments",
+      "student_status_history",
+      "session_transition_runs",
     ]) {
       assert.equal(names.has(tableName), true, `${tableName} should be initialized`);
     }
@@ -68,6 +75,36 @@ test("database connection enables and enforces SQLite foreign keys", async () =>
   }
 });
 
+test("periodic tests support repeated test numbers while enforcing the 40-mark maximum", async () => {
+  const db = new sqlite3.Database(":memory:");
+  const run = (sql, params = []) => new Promise((resolve, reject) => {
+    db.run(sql, params, (error) => error ? reject(error) : resolve());
+  });
+  try {
+    initializeBaseSchema(db);
+    await getDb(db, `SELECT name FROM sqlite_master WHERE type = 'table'`);
+    const insert = `INSERT INTO periodic_test_papers
+      (paper_id, academic_session, term, class, subject, test_number, duration_minutes,
+       maximum_marks, questions_per_student, questions_json)
+      VALUES (?, '2026/2027', 'First_term', 'JSS1', 'Mathematics', ?, 30, ?, 1, '[]')`;
+    await run(insert, ["test-1", 1, 40]);
+    await run(insert, ["test-2", 2, 20]);
+    await assert.rejects(run(insert, ["test-3", 3, 40.01]), /CHECK constraint failed/);
+    const tests = await new Promise((resolve, reject) => {
+      db.all(
+        `SELECT test_number FROM periodic_test_papers
+         WHERE academic_session = '2026/2027' ORDER BY test_number`,
+        (error, rows) => error ? reject(error) : resolve(rows)
+      );
+    });
+    assert.deepEqual(tests.map((row) => row.test_number), [1, 2]);
+  } finally {
+    await new Promise((resolve, reject) => {
+      db.close((error) => error ? reject(error) : resolve());
+    });
+  }
+});
+
 test("database migration factory exposes startup migration functions", () => {
   const migrations = createDatabaseMigrations({
     allDb: async () => [],
@@ -89,6 +126,7 @@ test("database migration factory exposes startup migration functions", () => {
     "ensureAssessmentEvidenceSchema",
     "ensureExamPapersSchema",
     "ensureTermAwareExamSchema",
+    "ensureStudentLifecycleSchema",
   ]) {
     assert.equal(typeof migrations[migrationName], "function");
   }

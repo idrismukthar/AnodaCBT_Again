@@ -50,9 +50,114 @@ function initializeBaseSchema(db) {
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
         UNIQUE(academic_session, term, class, subject COLLATE NOCASE)
       )`);
+      db.run(`CREATE TABLE IF NOT EXISTS periodic_test_papers (
+        paper_id TEXT PRIMARY KEY,
+        academic_session TEXT NOT NULL,
+        term TEXT NOT NULL,
+        class TEXT NOT NULL,
+        subject TEXT NOT NULL COLLATE NOCASE,
+        test_number INTEGER NOT NULL CHECK(test_number > 0),
+        duration_minutes INTEGER NOT NULL,
+        maximum_marks REAL NOT NULL CHECK(maximum_marks > 0 AND maximum_marks <= 40),
+        questions_per_student INTEGER NOT NULL,
+        shuffle_questions INTEGER NOT NULL DEFAULT 0,
+        shuffle_options INTEGER NOT NULL DEFAULT 0,
+        questions_json TEXT NOT NULL,
+        lifecycle_status TEXT NOT NULL DEFAULT 'submitted_for_review',
+        is_active INTEGER NOT NULL DEFAULT 0,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        UNIQUE(academic_session, term, class, subject COLLATE NOCASE, test_number)
+      )`);
+      db.run(`CREATE INDEX IF NOT EXISTS periodic_test_papers_active_class
+        ON periodic_test_papers(class, is_active, term, test_number)`);
       db.run(
         `CREATE TABLE IF NOT EXISTS students (admission_no TEXT PRIMARY KEY, class TEXT, surname TEXT, subjects TEXT)`
       );
+      db.run(`CREATE TABLE IF NOT EXISTS student_profiles (
+        admission_no TEXT PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'active'
+          CHECK(status IN ('active','withdrawn','graduated','inactive')),
+        m_name TEXT,
+        l_name TEXT,
+        url TEXT,
+        notes TEXT,
+        status_changed_at TEXT,
+        status_changed_by INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(admission_no) REFERENCES students(admission_no) ON UPDATE CASCADE,
+        FOREIGN KEY(status_changed_by) REFERENCES staff(id)
+      )`);
+      db.run(`CREATE TABLE IF NOT EXISTS academic_sessions (
+        session_name TEXT PRIMARY KEY,
+        start_year INTEGER NOT NULL,
+        end_year INTEGER NOT NULL,
+        status TEXT NOT NULL DEFAULT 'planned'
+          CHECK(status IN ('planned','active','concluded','archived')),
+        activated_at TEXT,
+        concluded_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      )`);
+      db.run(`CREATE TABLE IF NOT EXISTS academic_terms (
+        academic_session TEXT NOT NULL,
+        term TEXT NOT NULL CHECK(term IN ('First_term','Second_term','Third_term')),
+        status TEXT NOT NULL DEFAULT 'locked'
+          CHECK(status IN ('locked','active','concluded')),
+        starts_at TEXT,
+        concludes_at TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(academic_session, term),
+        FOREIGN KEY(academic_session) REFERENCES academic_sessions(session_name) ON DELETE CASCADE
+      )`);
+      db.run(`CREATE TABLE IF NOT EXISTS student_enrollments (
+        admission_no TEXT NOT NULL,
+        academic_session TEXT NOT NULL,
+        class TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active'
+          CHECK(status IN ('active','promoted','withdrawn','graduated','repeated','manual_review')),
+        promoted_from TEXT,
+        source TEXT NOT NULL DEFAULT 'direct_registration'
+          CHECK(source IN ('direct_registration','promotion','migration','manual_assignment')),
+        effective_from TEXT,
+        effective_to TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        PRIMARY KEY(admission_no, academic_session),
+        FOREIGN KEY(admission_no) REFERENCES students(admission_no) ON UPDATE CASCADE ON DELETE RESTRICT,
+        FOREIGN KEY(academic_session) REFERENCES academic_sessions(session_name)
+      )`);
+      db.run(`CREATE TABLE IF NOT EXISTS student_status_history (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        admission_no TEXT NOT NULL,
+        from_status TEXT,
+        to_status TEXT NOT NULL,
+        academic_session TEXT,
+        reason TEXT,
+        actor_staff_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY(admission_no) REFERENCES students(admission_no) ON UPDATE CASCADE,
+        FOREIGN KEY(academic_session) REFERENCES academic_sessions(session_name),
+        FOREIGN KEY(actor_staff_id) REFERENCES staff(id)
+      )`);
+      db.run(`CREATE TABLE IF NOT EXISTS session_transition_runs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        source_session TEXT NOT NULL,
+        target_session TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'previewed'
+          CHECK(status IN ('previewed','confirmed','completed','failed')),
+        preview_json TEXT NOT NULL,
+        actor_staff_id INTEGER,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        confirmed_at TEXT,
+        completed_at TEXT,
+        UNIQUE(source_session, target_session),
+        FOREIGN KEY(source_session) REFERENCES academic_sessions(session_name),
+        FOREIGN KEY(target_session) REFERENCES academic_sessions(session_name),
+        FOREIGN KEY(actor_staff_id) REFERENCES staff(id)
+      )`);
       db.run(`CREATE TABLE IF NOT EXISTS subject_catalog (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL CHECK(length(trim(name)) BETWEEN 1 AND 80),
