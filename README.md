@@ -403,7 +403,7 @@ New papers submitted by staff require superadmin approval before they can be act
 
 ## ✅ Tests
 
-Run `npm test` for the automated test suite, which covers database setup/migrations, staff authentication, request security, backups, audit timestamps and events, abrupt attempt recovery, paper approval, question-bank routes, and examination utilities. Run `npm start`, confirm the server reports that it is live on port 3000, and then open `http://localhost:3000/teacher`.
+Run `npm test` for the automated test suite, which covers database setup/migrations, shared-connection transaction serialization under interleaved requests, staff authentication, request security, backups, audit timestamps and events, abrupt attempt recovery, paper approval, question-bank routes, and examination utilities. Run `npm start`, confirm the server reports that it is live on port 3000, and then open `http://localhost:3000/teacher`.
 
 Use fictional records for browser and import tests. Do not test on the live school database unless a backup and an approved change window are in place.
 

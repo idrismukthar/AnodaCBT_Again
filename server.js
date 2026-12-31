@@ -35,6 +35,7 @@ const { getSessionDurations } = require("./config/session");
 const { initializeBaseSchema } = require("./database/schema");
 const { createDatabaseMigrations } = require("./database/migrations");
 const { openDatabase } = require("./database/connection");
+const { createSqliteTransactionManager } = require("./lib/sqlite-transaction-manager");
 const { registerQuestionBankPaperRoutes } = require("./routes/question-bank-papers");
 const { registerQuestionBankRoutes } = require("./routes/question-bank.routes");
 const { registerAdminManagementRoutes } = require("./routes/admin-management");
@@ -74,7 +75,9 @@ const PROJECT_ROOT = __dirname;
 const PUBLIC_DIR = path.join(PROJECT_ROOT, "public");
 const EXAM_IMAGES_DIR = path.join(PUBLIC_DIR, "exam_images");
 const db = openDatabase();
-initializeBaseSchema(db);
+const databaseTransactions = createSqliteTransactionManager(db);
+databaseTransactions.runWithContext(() => initializeBaseSchema(db));
+app.use((req, res, next) => databaseTransactions.runWithContext(next));
 
 function runDb(sql, params = []) {
   return new Promise((resolve, reject) => {
@@ -1380,16 +1383,16 @@ app.use((err, req, res, next) => {
   res.status(500).json({ success: false, message: "Internal server error." });
 });
 
-ensureStaffSchema()
-  .then(() => ensureCompletedExamsSchema())
-  .then(() => ensureSubjectSchema())
-  .then(() => ensureAssessmentEvidenceSchema())
-  .then(() => ensureExamPapersSchema())
-  .then(() => ensureTermAwareExamSchema())
-  .then(() => ensureActiveSessionsSchema())
-  .then(() => ensureStudentLifecycleSchema())
-  .then(() => ensureExamAttemptIdentitySchema({ allDb, runDb }))
-  .then(async () => {
+databaseTransactions.runWithNewContext(async () => {
+    await ensureStaffSchema();
+    await ensureCompletedExamsSchema();
+    await ensureSubjectSchema();
+    await ensureAssessmentEvidenceSchema();
+    await ensureExamPapersSchema();
+    await ensureTermAwareExamSchema();
+    await ensureActiveSessionsSchema();
+    await ensureStudentLifecycleSchema();
+    await ensureExamAttemptIdentitySchema({ allDb, runDb });
     const now = Date.now();
     const recoverableAttempts = await allDb(
       `SELECT admission_no, class, subject, paper_id, started_at, duration_ms, answers
@@ -1428,19 +1431,18 @@ ensureStaffSchema()
       console.error("Startup expired-examination scan failed:", error);
     });
     const finalizationTimer = setInterval(() => {
-      finalizeExpiredExamAttempts().catch((error) => {
+      databaseTransactions.runWithNewContext(() => finalizeExpiredExamAttempts()).catch((error) => {
         console.error("Expired-examination scan failed:", error);
       });
     }, 5000);
     finalizationTimer.unref();
     const connectionAuditTimer = setInterval(() => {
-      recordStaleExamConnections().catch((error) => {
+      databaseTransactions.runWithNewContext(() => recordStaleExamConnections()).catch((error) => {
         console.error("Stale student connection audit failed:", error);
       });
     }, 5000);
     connectionAuditTimer.unref();
-  })
-  .catch((err) => {
+  }).catch((err) => {
     console.error("Staff account database migration failed; server was not started:", err);
     db.close((closeErr) => {
       if (closeErr) console.error("Database close failed after migration error:", closeErr);
